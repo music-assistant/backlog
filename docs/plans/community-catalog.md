@@ -152,6 +152,20 @@ keeps following up.
 - **A niche provider whose support costs more than it brings:** the team asks its maintainers
   to move it to the community catalog; it does not move it without them.
 
+## Decisions taken on 2026-12-02
+
+- **The registry writes the admission summary,** in its own admission workflow, with the same
+  reading as a release: the full reading of the submitted release, plus what the provider uses
+  (service, audio, account, hosts, dependencies). Not Bot-MArley: only the registry can record
+  the verdict so it counts, and no agent with GitHub access reads a stranger's code. This
+  replaces "Bot-MArley writes the summary at admission" of 2026-11-18. See section 4.
+- **The admission reading is the first full reading** of that version, so an admitted provider
+  is offered within minutes of the merge, not after the next nightly run.
+- **Merging an admission whose reading held accepts that version.** The person decides with the
+  findings in front of them, and the pull request says that merging clears the version.
+- **The admissions before the summary count** toward the comparison after about twenty: their
+  first full reading is the verdict to compare with.
+
 ## Requirements
 
 - A server makes no request to the registry while the community catalog is off and no community
@@ -310,9 +324,11 @@ tests in the check step.
   the latest release, plus: the repository is public and has an open source licence, the author
   of the issue (the form) owns the repository or is a code owner in its manifest, and the domain
   is free.
-- Bot-MArley posts one summary: which service it talks to, how audio reaches the server,
-  whether an account is needed, the dependencies, the hosts it contacts, and its verdict on the
-  red lines.
+- The registry reads the release in full and puts one summary at the top of the pull request:
+  which service it talks to, how audio reaches the server, whether an account is needed, the
+  dependencies, the hosts it contacts, and its verdict on the red lines. That reading counts as
+  the first full reading of the version; merging a pull request whose reading held accepts the
+  version.
 - A person of the core team approves or declines on that summary. The Music Assistant Bot app
   merges.
 - The first twenty or so admissions are all decided by a person. The decisions are then compared
