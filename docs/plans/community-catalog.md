@@ -135,6 +135,23 @@ keeps following up.
   release or block a provider. The registry takes no private security reports either: a security
   problem in a provider is a matter for its maintainer. See sections 3 and 5.
 
+## Decisions taken on 2026-11-27
+
+- **No announcement period before parking.** A provider whose code owners are gone, that the
+  team does not carry and that nobody takes over, moves into
+  `music-assistant/unmaintained-providers` at once. The stage `unmaintained` is only for the
+  providers there. This replaces the announcement for one minor release of 2026-11-18. See
+  section 9.
+- **Ask first.** Before a provider is parked or carried by the team, the team asks the people
+  who recently worked on it to help maintain it, in one issue "looking for a maintainer" on the
+  server repository. Whoever says yes becomes an (additional) code owner.
+- **The team may carry a provider.** It then stays in the server, with `@music-assistant` added
+  as code owner next to its original code owner.
+- **A provider that is not fully stable** can be marked beta or experimental instead of being
+  parked.
+- **A niche provider whose support costs more than it brings:** the team asks its maintainers
+  to move it to the community catalog; it does not move it without them.
+
 ## Requirements
 
 - A server makes no request to the registry while the community catalog is off and no community
@@ -496,12 +513,12 @@ its code owner no longer exists. The team looks at this every six months, and de
 provider between carrying it itself in the server (when people use it, or the team already does
 its fixes) and parking it.
 
-A provider that is to be parked is announced for one minor release: its stage becomes
-`unmaintained`, the app shows that it looks for a maintainer, its code owners are named in the
-pull request that sets the stage, and it gets one issue "looking for a maintainer". When nobody
-takes it over, it moves into `music-assistant/unmaintained-providers`: one folder per provider,
-each released on its own through the community catalog with its own tag prefix. The core team
-merges fixes there, and no new features. This is code that shipped with the server before, so
+Before a provider is parked, the team asks the people who recently worked on it to help maintain
+it, in one issue "looking for a maintainer" on the server repository; whoever says yes becomes an
+(additional) code owner. When nobody does and the team does not carry it itself, it moves into
+`music-assistant/unmaintained-providers` at once: one folder per provider, each released on its
+own through the community catalog with its own tag prefix, and with the stage `unmaintained`,
+which only the providers there have. The core team merges fixes there, and no new features. This is code that shipped with the server before, so
 hosting it is nothing new. Users who have it set up get it from the catalog by themselves, also
 with the community catalog disabled, and keep their settings. A parked provider that stops
 loading on a channel and that nobody repairs leaves the index of that channel.
