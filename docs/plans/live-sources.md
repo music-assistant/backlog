@@ -185,7 +185,8 @@ to in the same overview as the live sources.
    the device or a preset, stays in its source menu.
 3. In Settings the inputs of devices are also listed on the Music page, under the label "Live
    sources"; a row opens the settings of its player. This replaces the line of
-   music-assistant/backlog#519 that kept them under Players only.
+   music-assistant/backlog#519 that kept them under Players only. Dropped on 2026-11-22, see
+   step 7.
 4. The naming rule holds for every live source, Spotify Connect and AirPlay Receiver included.
    The names in Home Assistant change with it; that goes in the release notes.
 5. Now playing never shows the same text twice: the badge is left out when it says what the
@@ -362,13 +363,10 @@ The page lists inputs, so an entry has to say that it is one.
 
 Screenshots with made-up players, as for every UI change.
 
-### 7. Inputs of devices on the Music page (frontend, #579)
+### 7. Inputs of devices on the Music page (frontend, #579): dropped
 
-The Music page in Settings lists, after the music sources, a row for every live source that is
-an input of a device: its name, the label "Live sources", and the player it belongs to. A click
-opens the settings of that player. The filter chip "Live sources" includes these rows. They have
-no menu to remove or disable: an input exists because its device has it. The Marketplace is
-unchanged.
+Dropped on 2026-11-22. The Live sources page of step 6 covers it: it lists the inputs a speaker
+can switch to, and the Settings of a row opens the player where the input is named.
 
 ### 8. Search finds a live source by name (frontend, #580)
 
@@ -385,7 +383,7 @@ to name an input, and that Home Assistant selects them by name. On the `beta` br
 ## Order
 
 Step 1 stands alone. The models fields of steps 2 and 4 are released before the server and the
-app use them. Steps 3 and 5 need steps 2 and 4. Steps 6, 7 and 8 need the list of step 3.
+app use them. Steps 3 and 5 need steps 2 and 4. Steps 6 and 8 need the list of step 3.
 
 ## Later, and what this must not block
 
