@@ -1,6 +1,6 @@
 # Sendspin: announcements mixed into the music
 
-Status: decided with the maintainer on 2026-12-02; no epic, built from the session. Owner: Marcel van der Veldt. This is the technical companion of the work, written so it can be fed to an agent for implementation.
+Status: decided with the maintainer on 2026-12-02; steps 1, 2 and 5 landed on 2026-12-03 (server#8448, server#8450), steps 3 and 4 are open. No epic, built from the session. Owner: Marcel van der Veldt. This is the technical companion of the work, written so it can be fed to an agent for implementation.
 
 Line references were checked on server `dev` of 2026-12-01 against aiosendspin 11.0.0; server `dev` pins aiosendspin 12.0.0 since, so re-locate them before relying on one.
 
@@ -27,7 +27,7 @@ While a Sendspin speaker plays music, MA mixes the announcement into the music s
 
 **Volume.** Same as AirPlay (`airplay/announce.py`, `_volume_around_clip`): raise through `mass.players.cmd_volume_set` 200 ms into the lead-in, restore 500 ms after the clip's end, restore in `finally`.
 * Timing per member: a client plays audio `output_delay_ms` (0-5000) before its timestamp (spec, player role), and applies a volume command when it arrives. So the command for audio stamp T goes out at `T - output_delay` of that member. Without this, a member with a 5 s delay would hear the clip at the old volume and the music after it at the raised one.
-* Duck compensation with the spec's volume curve, `amplitude = (volume / 100)^1.5` (player role): the music under the clip is scaled by `(v_before / v_announce)^1.5` on top of the duck, so it keeps the duck level while the clip plays at the announcement level (AirPlay does the same with its dB scale, `_member_duck_db`). One mix serves the whole session, so in a group the member with the smallest change sets the factor: no member hears the music below the duck level.
+* Duck compensation with the spec's volume curve, `amplitude = (volume / 100)^1.5` (player role): the music under the clip is scaled by `(v_before / v_announce)^1.5` on top of the duck, so it keeps the duck level while the clip plays at the announcement level (AirPlay does the same with its dB scale, `_member_duck_db`). One mix serves the whole session, so in a group the member with the largest change sets the factor: no member hears the music above the duck level.
 
 **What the provider reports.**
 * `PLAY_ANNOUNCEMENT` only while the session plays live audio (AirPlay pattern, `airplay/player.py:401-406`); idle falls to the core builtin path, which applies the volume.
@@ -41,7 +41,9 @@ While a Sendspin speaker plays music, MA mixes the announcement into the music s
 
 **Completion and cancel.** `play_announcement` returns when the server clock passes the overlay end (exact, no duration guess as in `providers/hass/__init__.py:810-813`). Stop, seek, new `play_media` and a pause that ends the stream cancel the overlay future; the call returns and the volume is restored.
 
-**HA relay: keep as fallback, remove later.** Route inside `SendspinPlayer.play_announcement`: native mix when possible, else the relay when an HA entity is known, else not offered. The relay stays for (a) ESPHome firmware without timestamped clear and (b) single-member-of-group until the per-role cut exists. Detection: aiosendspin cannot tell (`supports_timestamped_clear()` is always True, `aiosendspin: roles/player/v1.py:433`), and the spec defines no flag (#336: "fails softly"). Use a code deny-list of known client versions without it: ESPHome firmware < 2026.12 → relay; sendspin-cli and the mobile app versions without it → no native mix (builtin path); pre-1.0 wire clients (`helpers.py:148`) → no native mix. Everything else gets the timed clear: the worst case on a client that ignores it is a couple of seconds of lost audio (Marcel, 2026-12-02). Identification goes through the hello `device_info` (`product_name`, `manufacturer`, `software_version`).
+**No HA relay, no deny-list (changed 2026-12-02 after Maxim's review).** The mix runs for every Sendspin client, also with "Allow legacy clients" on (the default). The HA → ESPHome relay and the client deny-list are removed: a client that ignores `from_timestamp` loses about 0.7 s at the cut (measured with sendspin-cpp 0.9.3, the ESPHome 2026.11 pin) and then plays the mix. A speaker that plays nothing, or that cannot take the mix (one member of a multi-member session, audio sent ahead that cannot be replaced within 3 s), gets the core's own path (stop, clip, resume).
+
+**Core fallback.** When the mix cannot start after the core chose it (the music stopped or changed format while the clip rendered, a refused cut), the provider raises `NativeAnnouncementUnavailable` before anything was mixed in and the core plays the announcement its own way, with the render it already has. A group across several Sendspin sessions is all-or-nothing: every session takes the mix or the group plays it itself, and a session only takes a group's mix when every player it plays for is in that group. In a group the duck compensation follows the member with the largest volume change (Maxim: otherwise one member hears unducked music).
 
 ## 4. Asks to other teams
 
@@ -49,30 +51,30 @@ While a Sendspin speaker plays music, MA mixes the announcement into the music s
 * **Spec:** nothing required. Do not block #126.
 * **ESPHome:** 2026.12 (sendspin-cpp 0.10.0) is the first firmware with a clean cut; ship date unverified. Ask whether 0.10.x can be backported to 2026.11.x; not a blocker.
 
-## 5. Measurements before building
+## 5. Measurements (done 2026-12-02/03)
 
 1. **Re-encode cost per cut.** Offline script: aiosendspin `PushStream` + fake FLAC and Opus clients, commit 30 s, `clear_from`, recommit; time to first resent chunk and total CPU. Run on the Mac and on a Pi 4-class host. Note: commits are per 100 ms chunk (`_PRODUCER_SLICE_US`, `playback.py:90`), so only the first chunks are time-critical.
 2. **Device behaviour at the cut.** ESPHome dev (0.10.0) speaker + line-in recording: cut a steady tone at a chunk boundary and resend identical audio; look for gap/click, and for the refill burst causing underruns. Repeat on 2026.11.1 to document the dropout.
 3. **DSP click.** Same test with EQ enabled: pipeline restart at the cut resets filter state. If audible, pre-roll the restarted ffmpeg with the 1 s history before the cut (as join catch-up does, `playback.py:114-117`).
 4. **Real latency** call → duck → clip, solo and group of three.
 
-Go/no-go: 1 and 2 decide the approach; 3 only decides the pre-roll.
+Results: 1. first re-sent chunk 1-9 ms after a cut on an M4 Pro, re-encode costs the same CPU as the first encode (Pi not measured). 2. With a sendspin-cpp 0.10.0 client recording what it plays: duck -18 dB with 200 ms ramps, no gap, repeat or click at the cut; 0.9.3 loses 672 ms. 3. EQ: the restarted filter clicked (-29 dBFS); fixed by warming the restarted DSP up with up to 1 s of history before the cut. 4. Duck heard ~1.0 s and the clip ~1.5 s after the call (plus the output delay). A Voice PE on the DEV app played the mix as expected. aiosendspin 12.x skips one sample at every timed clear (`_trim_pcm_chunk_start` rounds up); inaudible, an upstream fix.
 
 ## 6. PR sequence
 
-1. **server** (maintenance): shared announce helpers out of `airplay/announce.py` (plan registry, clip wrap constants, volume-around-clip). No behaviour change.
-2. **server** (enhancement): session overlay + native mix for solo players and group handles; relay becomes the fallback route. Updates `providers/sendspin/README.md`.
+1. **server** (maintenance): shared announce helpers out of `airplay/announce.py` (plan registry, clip wrap constants, volume-around-clip). No behaviour change. Landed as server#8448.
+2. **server** (enhancement): session overlay + native mix for solo players and group handles. Landed as server#8450 together with step 5 and the core fallback.
 3. **aiosendspin**: per-role cut; release.
 4. **server**: single member of a group via private channel; bump aiosendspin.
-5. **server**: remove the relay and the HA announce-entity matching once the firmware floor is acceptable.
+5. **server**: remove the relay and the HA announce-entity matching. Done in server#8450 (Marcel, 2026-12-02).
 
 Not blocked long-term: spec #126 (second server announcing, client-local ducking, ducking non-Sendspin audio on the device). The routing in step 2 is the single place to prefer an `announcement@v1` role later. Issue #367 (group duck command) is unrelated to this path.
 
-## 7. Decisions (Marcel agreed 2026-12-02, with the changes above)
+## 7. Decisions (Marcel, 2026-12-02; 1, 2 and 4 changed after Maxim's review the same day)
 
-1. Keep the HA relay as fallback until ESPHome 2026.12 is common, or remove it in PR 2? **Decided: keep, remove in PR 5.**
-2. Old ESPHome firmware: relay (ducks, no volume) or native mix with an audible dropout? **Decided: relay.**
+1. Keep the HA relay as fallback until ESPHome 2026.12 is common, or remove it in PR 2? **Decided: removed in PR 2.**
+2. Old ESPHome firmware: relay (ducks, no volume) or native mix with an audible dropout? **Decided: the mix, with its short dropout.**
 3. Single member of a group before the aiosendspin API lands: today's route, or a whole-group cut with a private channel (re-encodes everyone)? **Decided: today's route; no throwaway.**
-4. Unknown non-ESPHome clients: assume timestamped clear works? **Decided: yes; a deny-list in code of known versions without it (ESPHome < 2026.12, and sendspin-cli and mobile app versions where known).**
-5. Duck compensation for the volume bump? **Decided: yes, with the spec curve `(volume/100)^1.5`.**
+4. Unknown non-ESPHome clients: assume timestamped clear works? **Decided: yes, every client gets it; no deny-list.**
+5. Duck compensation for the volume bump? **Decided: yes, with the spec curve `(volume/100)^1.5`; in a group the largest change sets it.**
 6. Ask Maxim for a generic mixer in aiosendspin instead of the MA overlay? **Decided: no; MA owns the raw PCM and DSP.**
