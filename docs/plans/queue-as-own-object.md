@@ -1,9 +1,10 @@
 # Queues that can move between players
 
-Status: the route in four steps is agreed (2026-12-17); the open decisions are settled per step. Epic: #666. This is the technical companion of the epic on the project board.
+Status: the route in four steps is agreed (2026-12-17); the open decisions are settled per step. Step 1 is being built (#667). Epic: #666. This is the technical companion of the epic on the project board.
 
 Based on read-only audits of the server, the clients and the stored data (server `dev` at `4a836bfaa`, 2026-12-13).
 The section "Taking the leader out of a group" was added on 2026-12-16 and checked on server `dev` at `c442d2a3e` and frontend `main` at `a55b2b1b7`.
+Step 1 was recounted on server `dev` at `a13e603fb` (2026-12-17); its numbers below are from that recount.
 
 ---
 
@@ -32,7 +33,7 @@ A queue becomes a thing of its own, with its own name. A player is *attached* to
 
 ### The challenges
 
-- **Breadth.** About 170 places in the server use the player's id as the queue's id. Almost all of them are simple, but they all have to change, and about 360 tests assume the two are the same.
+- **Breadth.** About 220 places in the server use the player's id as the queue's id. Almost all of them are simple, but they all have to change, and about 360 tests assume the two are the same.
 - **Stored data.** Saved queues and queue settings are filed under the player. They have to move once, safely. If that gets too complicated, everyone simply starts with a fresh, empty queue.
 - **Older apps.** Apps and integrations that do not know about the change must keep working as well as possible.
 - **Safety while music plays.** Some code guards a queue by locking its player. Once the queue can change player, that guard has to follow.
@@ -71,14 +72,15 @@ A queue becomes a thing of its own, with its own name. A player is *attached* to
 ### The four steps
 
 **Step 1: route everything through a binding.**
-- *Change:* add one binding in the queue controller, `queue_id_for(player_id)` and `player_id_for(queue_id)`, and run the ~169 mechanical sites and the 18 runtime-risk sites (mostly locks) through it. The binding is in memory and returns the same id it is given.
+- *Change:* add one binding in the queue controller, `queue_id_for(player_id)` and `player_id_for(queue_id)`, and run 198 sites through it: 154 mechanical ones, 19 with a runtime risk (mostly locks), 22 design-decision sites that read the same under every option, and the 3 resolver sites of decision 9. Both methods return the id they are given, also for an id they do not know (a live source uses its player's id as source id).
+- *PRs:* (1) the binding and the queue controller, (2) players, models, streams and the websocket filter, (3) the providers, (4) the test-only mode below. 2 and 3 depend on 1 only.
 - *Why it changes no behaviour and needs no migration:* every lookup returns the id it returned before, nothing new is stored, no key and no API result changes.
 - *User notices:* nothing.
 - *Clients:* none.
-- *Tests:* the existing suite passes unchanged. Suggestion: a test-only switch that makes the binding return a prefixed queue id, run as a separate job, to find the sites the sweep missed (the audit counts are ±10%).
+- *Tests:* no assertion changes. Tests that mock the server need an identity binding on the mock (an estimated 35-45 files). A test-only mode, `--distinct-queue-ids`, makes the binding hand out a prefixed queue id and reports every prefixed id that reaches the players' registry or locks: a missed site. A missed lock site shows in no other way, it takes a fresh lock that nothing shares.
 
 **Step 2: random queue ids.**
-- *Change:* a new queue gets a random short id; the binding is stored. Settle decisions 2, 4, 9, 10, 11, 12, 13 and 14 here. Players still keep exactly one queue each.
+- *Change:* a new queue gets a random short id, without `:` or `/` (see decision 9); the binding is stored. Settle decisions 2, 4, 10, 11, 12, 13 and 14 here. Players still keep exactly one queue each.
 - *User notices:* nothing in MA. HA with an old integration loses the crossfade and autoplay queue switches; `active_queue` and `get_queue`'s `queue_id` change format.
 - *Stored data:* per queue, generate an id and store the binding; re-key both cache rows and rewrite `queue.queue_id` in the state row; move the config node `player_queues/<player_id>` and rewrite its `queue_id`. Item `queue_id`s can be rewritten on load. Decided: when the migration gets too complicated, everyone gets a fresh, empty queue. Either way the step must be idempotent and must never raise. Open: where the binding is stored. Two candidates: the queue's saved state row, which already holds `queue_id` and is kept as user data, or the queue's config node next to its settings.
 - *Clients:* frontend (same release), HA integration, python client and models before or with it; mobile app depends on decision 2.
@@ -144,20 +146,20 @@ What is already decided is marked **Decided**. Everything else is a recommendati
 | 6 | Should `select_source(<queue id>)` become an attach? | (a) yes; (b) keep as a source switch | (a): it already means "this player plays that queue" (`audio_sources.py:744-746`). | 3 |
 | 7 | Queue fields that depend on the device (`crossfade_available`, `flow_mode`, volume normalisation) | (a) recompute on attach; (b) move to the player | (a) for the derived fields; volume normalisation stays a queue setting for now. | 3 |
 | 8 | Sleep timer: player or queue? | (a) player; (b) queue | (a): it is about a room going quiet. | 3 |
-| 9 | The API resolver treats queue ids as player ids | (a) keep accepting a player id for queue arguments, resolving to the attached queue; (b) queue ids only | (a): keeps HA, the python client and scripts working. Random ids need a format that cannot collide with a player id. | 2 |
+| 9 | The API resolver treats queue ids as player ids | (a) keep accepting a player id for queue arguments, resolving to the attached queue; (b) queue ids only | **Decided:** (a). It keeps HA, the python client and scripts working. A queue id must not collide with a player id, and must not contain `:` (the queue's item URIs are split on it) or `/` (it is a segment of the stream routes). | 1–2 |
 | 10 | Live sessions pass the player id as `queue_id` (`live_sources.py:500, 785`) | (a) a field of their own; (b) keep | (a): mechanical. | 2 |
 | 11 | The Snapcast control script sends `players/cmd/*` with the queue id | (a) give it the player id at stream start; (b) let the resolver accept queue ids for player commands | (a): a resolver in that direction is ambiguous once a queue can move. | 2 |
 | 12 | Play history per queue or per player | (a) per player; (b) per queue | (a): "what played in the kitchen". Old rows already hold player ids, so no migration of `media_progress`/`play_history`. | 2 |
 | 13 | Plex Connect: does its queue sync follow the player or the queue? | (a) player; (b) queue | (a): its Plex client belongs to an MA player. | 2 |
 | 14 | Models: no `PlayerQueue.player_id`, no queue-removed event | add both / add only `player_id` | Add both: clients can then match a queue to its player without `get_active_queue`, and drop it cleanly. | 2 |
 
-### Sizes (from the audit; counts ±10%)
+### Sizes (server sites from the recount; the rest from the audit, ±10%)
 
 | What | Size |
 |---|---|
-| Server sites, mechanical | ~169 |
-| Server sites needing a design decision | 22 sites, 14 decisions |
-| Server sites with a runtime risk | 18 |
+| Server sites, mechanical | 154 |
+| Server sites needing a design decision | 51 sites, 14 decisions; 22 of them go through the binding in step 1 |
+| Server sites with a runtime risk | 19 |
 | Tests using one literal for both ids | 30 files, ~360 functions |
 | Tests passing a player-id variable as queue id | 26 files, 61 sites |
 | Stored data | 2 cache rows per queue; config node `player_queues/<player_id>`; `queue_id` column in `media_progress` and `play_history` |
