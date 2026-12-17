@@ -1,10 +1,11 @@
 # Queues that can move between players
 
-Status: the route in four steps is agreed (2026-12-17); the open decisions are settled per step. Step 1 is being built (#667). Epic: #666. This is the technical companion of the epic on the project board.
+Status: the route in four steps is agreed and all four are in scope; the design decisions are taken (2026-12-17). A step's plan reports it when the code forces something else. Step 1 is being built (#667). Epic: #666. This is the technical companion of the epic on the project board.
 
 Based on read-only audits of the server, the clients and the stored data (server `dev` at `4a836bfaa`, 2026-12-13).
 The section "Taking the leader out of a group" was added on 2026-12-16 and checked on server `dev` at `c442d2a3e` and frontend `main` at `a55b2b1b7`.
 Step 1 was recounted on server `dev` at `a13e603fb` (2026-12-17); its numbers below are from that recount.
+The section "Queue ids on the wire" was added on 2026-12-17 after a read-only sweep of server `dev` at `ce92cbe95`; its site counts are from that sweep and are recounted in the plan of step 2.
 
 ---
 
@@ -12,47 +13,48 @@ Step 1 was recounted on server `dev` at `a13e603fb` (2026-12-17); its numbers be
 
 ### The problem
 
-In Music Assistant every player has its own queue, and that queue is tied to the player for good. It has the same name inside the server, so a player cannot let go of its queue or take another one. Users run into this in three ways:
+In Music Assistant every player has its own queue, and that queue is tied to the player for good. It has the same name inside the server, so a player cannot let go of its queue or take another one. Wherever music has to go to another player, the queue is copied and the music stops and starts again. Users run into this in two ways:
 
-- **Moving music wipes the other player's queue.** You play an album in the kitchen and move it to the living room. The living room had its own queue, say a playlist half way through. That playlist is gone: the kitchen's music replaces it.
 - **A Sonos group loses its leader in the Sonos app.** Someone takes the speaker that leads the group out of the group in the Sonos app. The other speakers play on, but Music Assistant has to copy the queue to the new leader and start the track again where it was. For a group player's queue it simply stops.
-- **Taking the leader out of a group.** When you remove the speaker that leads a group you made in Music Assistant, the app first asks "Keep playing" or "Stop and ungroup". With "Keep playing" the queue is copied to another member: the music stops for a moment and starts again, and the queue that member had of its own is lost. When the music was stopped there is no question: the whole group is broken up and the queue stays behind on the speaker that left.
+- **Taking the leader out of a group.** When you remove the speaker that leads a group you made in Music Assistant, the queue is copied to another member: the music stops for a moment and starts again. Until music-assistant/frontend#3666 the app first asked "Keep playing" or "Stop and ungroup". When the music was stopped, the whole group is broken up and the queue stays behind on the speaker that left.
 
-All three come from the same root: the queue cannot change hands, so it gets copied, and the copy overwrites what was there.
+Both come from the same root: the queue cannot change hands, so it gets copied. Moving music by hand ("Move here") is the same copy.
 
 ### The solution in plain words
 
-A queue becomes a thing of its own, with its own name. A player is *attached* to a queue and can be *detached* from it. Moving music to another player then means: attach the queue to that player. Nothing is copied, and the other player's own queue is kept. When the leader of a group leaves, the queue is attached to the new leader. Again nothing is copied.
+A queue becomes a thing of its own, with its own name inside the server. A player is *attached* to a queue. Moving music to another player then means: the two players swap queues, and the queue that ends up on the player the music left is emptied. Nothing is copied. When the leader of a group leaves, the group's queue goes to the new leader the same way.
+
+Apps do not see the new name. To them a queue keeps the id of the player it is on, as today.
+
+**Dropped (2026-12-17):** keeping the queue the other player had of its own. A move replaces it, as it does today. Because a move is built as a swap, keeping it later is a small change.
 
 ### What users will notice, step by step
 
 1. **Groundwork.** Nothing. This step only reorganises the server.
-2. **Queues get their own names.** Still nothing in Music Assistant itself. People who use Home Assistant need the updated integration, or two queue switches (crossfade and autoplay) stop working. Automations that read the queue's id see a different value.
-3. **Moving music no longer wipes anything.** Moving music to another player keeps that player's own queue. Taking the leader out of a group no longer costs the new leader its queue, and it works like taking out any other speaker: no question, the speaker leaves and the others keep the music, also when it was stopped. The short stop and restart stay as they are today.
-4. **No stop when the leader leaves (optional).** Where the speakers allow it, the music plays on without a gap when the leader leaves a group. This is a nice-to-have, not a goal.
+2. **Queues get their own names inside the server.** Nothing: apps, Home Assistant and scripts see the same ids as today.
+3. **Moving music becomes a swap.** A move looks the same as today. Taking the leader out of a group works like taking out any other speaker: the speaker leaves and the others keep the music, also when it was stopped, and with an empty queue the others stay grouped. The short stop and restart stay as they are today.
+4. **No stop when the leader leaves.** Where the speakers allow it, the music plays on without a gap when the leader leaves a group.
 
 ### The challenges
 
 - **Breadth.** About 220 places in the server use the player's id as the queue's id. Almost all of them are simple, but they all have to change, and about 360 tests assume the two are the same.
-- **Stored data.** Saved queues and queue settings are filed under the player. They have to move once, safely. If that gets too complicated, everyone simply starts with a fresh, empty queue.
-- **Older apps.** Apps and integrations that do not know about the change must keep working as well as possible.
+- **Stored data.** Saved queues stay filed under their player. Each gets its new id once, in place. A saved queue that cannot be read starts empty with default settings, as today.
+- **Older apps.** They must not notice. The server shows every queue under its player's id and accepts that id wherever a queue is asked for. One missed spot would show an app an id it does not know; a test guards against that.
 - **Safety while music plays.** Some code guards a queue by locking its player. Once the queue can change player, that guard has to follow.
-- **Restricted users.** Who may see or control a queue is today decided by its player. A queue without a player needs a rule of its own.
+- **Restricted users.** Who may see or control a queue is decided by the player it is on, as today. Every queue always has one.
 
 ### What it asks of others
 
-- **Web frontend:** about ten small fixes, shipped together with the server in step 2. In step 3 the "Keep playing / Stop and ungroup" question goes away for taking a speaker out of a group.
-- **Mobile app:** very little, if the server keeps one detail the app relies on (see part 2). Otherwise an app release must come before step 2.
-- **Home Assistant integration:** an update before or with step 2, for the crossfade and autoplay switches and for diagnostics.
-- **Python client:** a way to find a player's queue, and a small cleanup when a player is removed.
-- **Shared data models:** a field that says which player a queue is attached to, and an event for a removed queue.
+- **Web frontend:** nothing for the ids. The "Keep playing / Stop and ungroup" question is removed (music-assistant/frontend#3666). In step 3 the selection also follows a stopped queue to its new leader.
+- **Mobile app, Home Assistant integration, Python client:** nothing.
+- **Shared data models:** one additive release, so the server can show a queue under its player's id.
 
 ### What must not be blocked, and what is out of scope
 
 - The "Move here" and "Join" actions of 2.11 keep working at every step.
 - Home Assistant's "transfer queue" action, the python client and scripts that pass a player id keep working.
-- Later ideas stay possible: several queues per player, or a queue that follows a person from room to room.
-- **Out of scope:** a seamless hand-over as a must-have; a new screen to browse parked queues.
+- Later ideas stay possible: several queues per player, a queue that follows a person from room to room, a queue that is kept without a player. They need a queue id that apps can see. That comes as an extra field then, which does not break older apps.
+- **Out of scope:** keeping the target's own queue on a move; a screen to browse parked queues.
 
 ---
 
@@ -79,27 +81,58 @@ A queue becomes a thing of its own, with its own name. A player is *attached* to
 - *Clients:* none.
 - *Tests:* no assertion changes. Tests that mock the server need an identity binding on the mock (an estimated 35-45 files). A test-only mode, `--distinct-queue-ids`, makes the binding hand out a prefixed queue id and reports every prefixed id that reaches the players' registry or locks: a missed site. A missed lock site shows in no other way, it takes a fresh lock that nothing shares.
 
-**Step 2: random queue ids.**
-- *Change:* a new queue gets a random short id, without `:` or `/` (see decision 9); the binding is stored. Settle decisions 2, 4, 10, 11, 12, 13 and 14 here. Players still keep exactly one queue each.
-- *User notices:* nothing in MA. HA with an old integration loses the crossfade and autoplay queue switches; `active_queue` and `get_queue`'s `queue_id` change format.
-- *Stored data:* per queue, generate an id and store the binding; re-key both cache rows and rewrite `queue.queue_id` in the state row; move the config node `player_queues/<player_id>` and rewrite its `queue_id`. Item `queue_id`s can be rewritten on load. Decided: when the migration gets too complicated, everyone gets a fresh, empty queue. Either way the step must be idempotent and must never raise. Open: where the binding is stored. Two candidates: the queue's saved state row, which already holds `queue_id` and is kept as user data, or the queue's config node next to its settings.
-- *Clients:* frontend (same release), HA integration, python client and models before or with it; mobile app depends on decision 2.
-- *Tests:* update the ~360 test functions that use one literal for both ids (most stay green if the resolver of decision 9 accepts player ids); a migration test against a stored state from the current release.
+**Step 2: internal queue ids.**
+- *Change:* a queue gets a random id with a fixed prefix, without `:` or `/` and never equal to a player id (see decision 9). Inside the server everything uses that id. At the API edge the server shows the id of the player the queue is attached to, and accepts it back (see "Queue ids on the wire"). Decisions 2, 4, 9, 10, 11, 12 and 13 land here. Players still keep exactly one queue each.
+- *User notices:* nothing.
+- *Stored data:* **decided:** migrate with a fallback. The two cache rows stay keyed by the player the queue is attached to, and the config node `player_queues/<player_id>` is not touched. The state row already holds `queue_id`: on load the server reuses it when it has the new format and is not taken, and makes one otherwise (a row from today holds the player id). Item `queue_id`s are rewritten on load. That makes the step idempotent, and it never raises: a row that cannot be read gives a fresh, empty queue with default settings, as today. The binding is stored in that state row. `media_progress` and `play_history` keep player ids (decision 12).
+- *Clients:* none. Models: one additive release with the export hook.
+- *Tests:* a leak test that fails on any outbound message that carries the id prefix; API tests that pass player ids for queues (the existing ones do); a migration test against a stored state from the current release. The `--distinct-queue-ids` mode of step 1 keeps guarding the inside.
 
-**Step 3: transfer becomes re-attach.**
-- *Change:* `transfer_queue` attaches the source queue to the target instead of copying. The ad-hoc leader hand-over and the Sonos `_hand_over_moved_group` use the same attach. A leader that is taken out of its group on request hands over a stopped queue as well (see "Taking the leader out of a group"). Settle decisions 1, 3, 5, 6, 7 and 8 here.
-- *User notices:* the target's own queue survives a move. When the leader leaves a group, the group's queue goes to the new leader, whose own queue is kept as well. The stop and restart stay.
-- *Stored data:* the stored binding changes at runtime; nothing new.
-- *Clients:* the frontend should follow a queue to its new player through the new `player_id` field (today `player_group_playback.ts` looks it up under the player id), and drops its question when a leader is taken out of a group. HA's `transfer_queue` action keeps its signature; only its effect on the target changes.
-- *Tests:* transfer, the ad-hoc leader hand-over and the Sonos moved-group tests, now asserting that the target's queue is kept; the leader leaving with a stopped queue, per way of leaving.
+**Step 3: transfer becomes a swap.**
+- *Change:* `transfer_queue` swaps the bindings of the two players and clears the queue that lands on the source. The ad-hoc leader hand-over and the Sonos `_hand_over_moved_group` use the same swap. What travels is what travels today: the items, the position, shuffle, repeat and the crossfade override. Queue settings (crossfade, autoplay, default enqueue options, pause timeout) stay with the player, and the queue fields that depend on the device are recomputed (decision 7). The swap signals both queues and both players, so the caches of clients, keyed by player id, refresh. A leader that is taken out of its group on request hands over a stopped queue as well, and with an empty queue the others stay grouped (see "Taking the leader out of a group"). Decisions 1, 3, 5, 6, 7 and 8 land here.
+- *User notices:* a move looks as it does today. A leader leaves its group like any other speaker. The stop and restart stay.
+- *Stored data:* both state rows are saved under their new player; nothing new.
+- *Clients:* the frontend also follows a stopped queue to its new leader. Its follow matches on `queue_item_id`, which a swap keeps. HA's `transfer_queue` action keeps its signature and its effect.
+- *Tests:* transfer, the ad-hoc leader hand-over and the Sonos moved-group tests; the leader leaving with a stopped and with an empty queue, per way of leaving; no id with the prefix leaves the server during a swap.
 
-**Step 4 (optional): seamless leader hand-over in ad-hoc groups.**
+**Step 4: seamless leader hand-over in ad-hoc groups.** In scope since 2026-12-17.
 - *Change:* when the leader leaves and the protocol can hand over (`can_hand_over_session`: Snapcast, AirPlay, Sendspin; Sonos under conditions), re-attach the queue without stopping its stream, as `sync_group/player.py` `_move_session` already does for a fixed group.
 - *User notices:* no gap when the leader leaves.
 - *Stored data:* none.
 - *Clients:* none.
 - *Tests:* scenario tests per protocol; this step carries the runtime risks below.
-- *Note:* the audit's finding holds: what ties a running stream to its renderer (stream URLs with the player id, the output plan, the flow clock, `next_item_id_enqueued`) does not depend on the ids being equal. Random ids do not make this step smaller.
+- *Note:* the audit's finding holds: what ties a running stream to its renderer (stream URLs with the player id, the output plan, the flow clock, `next_item_id_enqueued`) does not depend on the ids being equal. Internal ids do not make this step smaller, but they are what lets a running stream keep pointing at its queue while the queue changes player.
+
+### Queue ids on the wire
+
+**Decided (2026-12-17):** clients keep seeing a queue under the id of the player it is attached to. The random id stays inside the server. This holds because every player always has exactly one queue (decision 1) and a move is a swap (decision 5): every queue has exactly one player at any time.
+
+| Direction | What | Where |
+|---|---|---|
+| Out | `PlayerQueue.queue_id`, `QueueItem.queue_id`, `PlayerMedia.source_id`, `Player.active_source` | the models: a context variable that only the server's API outputs set, read in the serialization hooks. This is how image proxy ids and translations are filled in today. Unset means untouched, so cache writes and clients that use the models are not affected. |
+| Out | the `object_id` of the `QUEUE_*` events | the websocket event handler, before the filter for restricted users, which then compares player ids as it does today |
+| Out | plain dicts: the data of the "stream held" error, the results of the party provider | where they are built |
+| In | the queue arguments of the `player_queues/*` commands | the API argument resolver: `queue_id_for(resolve_player_id(value))` |
+| In | source arguments that can name a queue (`select_source`, `resume`, `shuffle`, `repeat`) | at the command |
+| Not translated | stream URLs, Sonos `mass:` ids, Squeezelite metadata, events to subscribers inside the server, the Snapcast control channel | these are round trips into the server. They carry the internal id, which does not change on a move. |
+
+Rules:
+- A value that is not a queue id (an external source, a live session's player id) passes unchanged, in both directions: the rule of step 1's binding.
+- The id is translated when a message is serialized, so it names the player the queue is on at that moment.
+- The reverse lookup keeps every id the process handed out. Otherwise the event for a removed queue would show the internal id.
+- A missed spot outbound shows clients an internal id, which the leak test catches. A missed spot inbound fails with an unknown queue.
+
+Checked in the code: the three API outputs (websocket results, websocket events, HTTP) already set the two existing context variables around serialization, and hooks on nested objects run (tried with mashumaro 3.22). From the sweep, to be recounted: about 25 server sites and four model hooks.
+
+**Limit:** a queue without a player has no id to show. A parked queue, several queues per player or a queue that follows a person need a queue id that clients can see. That is an extra field and commands of their own then; old clients do not break.
+
+Not chosen:
+
+| Option | Why not |
+|---|---|
+| Show the random id to clients | Breaks Home Assistant's crossfade and autoplay switches and its diagnostics, the python client's lookup by player id and seven places in the frontend; needs ordered releases of models, client, integration and frontend, and a breaking-change note. |
+| The player's id on the queue object, the internal id in a second field | About 640 reads of `queue_id` and `source_id` in the server would each need a choice, and a move would rewrite every item. |
+| No new id: a queue keeps the id of the player it was made for | After a move queue "kitchen" plays on player "living room". A missed spot then acts on another real queue instead of failing. |
 
 ### Taking the leader out of a group
 
@@ -109,7 +142,7 @@ Added after a report from the group panel: someone unchecked the selected leader
 - One rule decides, `_hands_over_leadership` (`players/grouping_plan.py:1782`). A leader that is removed from its own group hands its queue to a remaining member only when that queue is its own and not idle (`queue.state != PlaybackState.IDLE`, `:1812`). Otherwise the whole group is dissolved and the leader stopped (`stop_after`, `:1565`), and the queue stays on the leader, items and all.
 - The hand-over is `_transfer_ad_hoc_leadership` (`players/group_commands.py:373`): the server elects the new leader (`elect_ad_hoc_leader`, `grouping_plan.py:616`), copies the queue with `transfer_queue`, regroups the others and resumes when it was playing. `transfer_queue` refuses a queue without items (`QueueEmpty`, `player_queues/controller.py:1581`).
 - Every way of leaving runs through that one rule. The member list in the apps uses `players/cmd/set_members`, which has an API entry of its own (`_api_cmd_set_members`, `group_commands.py:316`). Power off (`power.py:473`), a device that reports itself off (`group_commands.py:297`), an external source that takes over the leader (`audio_sources.py:235`) and Home Assistant's unjoin all use `cmd_ungroup`, which the planner turns into the same member change (`grouping_plan.py:1626`).
-- The web frontend asks "Keep playing / Stop and ungroup" when the leader is unchecked or powered off while its queue is not idle (`requestGroupPlaybackConfirmation`, `src/helpers/player_group_playback.ts`). "Stop and ungroup" removes every member. After "Keep playing", `followPlaybackTransfer` finds the new leader by looking for the moved `queue_item_id` in `api.queues[<player id>]` of each member.
+- The web frontend asked "Keep playing / Stop and ungroup" when the leader was unchecked or powered off while its queue was not idle; "Stop and ungroup" removed every member. Since music-assistant/frontend#3666 it does not ask: the leader leaves or goes off, and `followPlaybackTransfer` (`src/helpers/player_group_playback.ts`) finds the new leader by looking for the moved `queue_item_id` in `api.queues[<player id>]` of each member.
 
 **Decided (2026-12-16):**
 1. When the leader is taken out of its group on request, a stopped queue that holds items goes to the remaining speakers too, not only a playing or paused one.
@@ -117,41 +150,38 @@ Added after a report from the group panel: someone unchecked the selected leader
 3. The question goes away for taking a speaker out: the speaker leaves, the others keep the music, the selection follows.
 4. This is built as part of this plan, not as a separate server fix.
 
-**Where it lands: step 3.** Today the hand-over is a copy that overwrites the new leader's own queue. For music that plays, that is the price of keeping it playing. For a stopped queue it would wipe a queue while nothing plays. Once the hand-over is a re-attach nothing is lost, so the rule can widen and the question can go.
+**Where it lands: step 3.** The hand-over becomes the swap of that step, and the wider rule is added in the same place. As with a move, the group's queue replaces the new leader's own queue (decision 5). With a stopped queue that now also happens while nothing plays.
 
-**Open:**
-
-| Question | Options | Recommendation and reason |
-|---|---|---|
-| Where does "on request" live? | (a) the server: `_api_cmd_set_members` tells the planner that the removal was asked for, and `_hands_over_leadership` then also hands over a stopped queue with items; (b) the frontend elects the new leader and regroups itself | (a): electing and regrouping stay in one place, the mobile app and other clients behave the same, and with three or more speakers (b) needs two calls that can fail half way. |
-| A leader with an empty queue | (a) the group is dissolved, as today; (b) the remaining speakers stay grouped under a new leader | (b), for taking out on request: a re-attach does not need items, and unchecking one speaker of three then never breaks up the other two. |
-| Powering off the leader in the app while it plays | (a) keep the question there; (b) drop it there too | (a): "off" can mean this speaker or the music, taking a speaker out can not. |
-| The queue of the speaker that left | follows decision 5 | Input for decision 5: with (a) the speaker starts empty, as it does today after a hand-over; with (b) it gets the new leader's former queue. |
+**Decided (2026-12-17):**
+5. "On request" lives in the server: `_api_cmd_set_members` tells the planner that the removal was asked for, and `_hands_over_leadership` then also hands over a stopped queue with items. Electing and regrouping stay in one place, and the mobile app and other clients behave the same.
+6. A leader with an empty queue that is taken out on request: the remaining speakers stay grouped under a new leader.
+7. The question goes for powering off the leader in the app as well. The music stays with the speakers that remain, as it already does when the speaker is switched off at the device or by an automation.
+8. The queue of the speaker that left is empty afterwards, as it is today after a hand-over (decision 5).
 
 **Clients:**
-- *Web frontend:* since music-assistant/frontend#3663 it selects the first remaining speaker at once when the selected speaker is unchecked, and corrects to the speaker that got the queue when the server elected another one. That needed no server change and fits this plan. Its lookup under the player id is one of the ten sites of step 2; with `PlayerQueue.player_id` (decision 14) the frontend reads the queue's player and no longer has to guess. The question for taking out goes in step 3.
-- *Mobile app and other clients:* with option (a) above, anything that removes members through `players/cmd/set_members` gets the same behaviour without a change.
+- *Web frontend:* since music-assistant/frontend#3663 it selects the first remaining speaker at once when the selected speaker is unchecked, and corrects to the speaker that got the queue when the server elected another one. That needed no server change and fits this plan. Its lookup under the player id keeps working, because a queue stays under its player's id on the wire. The question is gone since music-assistant/frontend#3666.
+- *Mobile app and other clients:* anything that removes members through `players/cmd/set_members` gets the same behaviour without a change.
 
 ### The 14 design decisions
 
-What is already decided is marked **Decided**. Everything else is a recommendation and still open.
+All decided on 2026-12-17, most by taking the recommendation. A step's plan reports it when the code forces something else.
 
-| # | Question | Options | Recommendation and reason | Step |
-|---|---|---|---|---|
-| 1 | Which queue does a player get, and what happens to it when the player is disabled, removed or merged? | (a) every player gets one queue at registration and the queue is deleted with it; (b) queues are made on demand | (a): closest to today. A parked queue (see 5) is deleted when its last player is deleted. | 2–3 |
-| 2 | A player without a queue; the `source_list` entry under the player id | (a) keep the entry's id as the player id; (b) move it to the queue id | (a) in step 2: old mobile apps keep working (`Player.kt:53`); frontend and HA are updated to match the entry through the binding. Revisit (b) once the apps have moved. With the swap of decision 5, a player is never without a queue. | 2 |
-| 3 | A detached queue's state (`active`, `display_name`, `available` come from the player) | (a) idle, unavailable, last player's name; (b) never detached | Follows from 5: with a swap, (b) and nothing to decide. | 3 |
-| 4 | Permissions and the websocket filter for restricted users | (a) map the queue to its attached player and check `player_filter`; (b) add an owner rule via `PlayerQueueData.userid` | (a), and admin-only for a detached queue. **Decided:** the websocket filter is not seen as a blocker. | 2 |
-| 5 | Transfer: what happens to the target's own queue? | (a) parked, detached; (b) swapped: the source player gets the target's queue | **Decided:** transfer is a re-attach and the target's queue survives. Open between (a) and (b): (b) keeps "one player, one queue" true at all times, which makes 2, 3 and part of 4 disappear; (a) needs a retention rule and a way to get a parked queue back. | 3 |
-| 6 | Should `select_source(<queue id>)` become an attach? | (a) yes; (b) keep as a source switch | (a): it already means "this player plays that queue" (`audio_sources.py:744-746`). | 3 |
-| 7 | Queue fields that depend on the device (`crossfade_available`, `flow_mode`, volume normalisation) | (a) recompute on attach; (b) move to the player | (a) for the derived fields; volume normalisation stays a queue setting for now. | 3 |
-| 8 | Sleep timer: player or queue? | (a) player; (b) queue | (a): it is about a room going quiet. | 3 |
-| 9 | The API resolver treats queue ids as player ids | (a) keep accepting a player id for queue arguments, resolving to the attached queue; (b) queue ids only | **Decided:** (a). It keeps HA, the python client and scripts working. A queue id must not collide with a player id, and must not contain `:` (the queue's item URIs are split on it) or `/` (it is a segment of the stream routes). | 1–2 |
-| 10 | Live sessions pass the player id as `queue_id` (`live_sources.py:500, 785`) | (a) a field of their own; (b) keep | (a): mechanical. | 2 |
-| 11 | The Snapcast control script sends `players/cmd/*` with the queue id | (a) give it the player id at stream start; (b) let the resolver accept queue ids for player commands | (a): a resolver in that direction is ambiguous once a queue can move. | 2 |
-| 12 | Play history per queue or per player | (a) per player; (b) per queue | (a): "what played in the kitchen". Old rows already hold player ids, so no migration of `media_progress`/`play_history`. | 2 |
-| 13 | Plex Connect: does its queue sync follow the player or the queue? | (a) player; (b) queue | (a): its Plex client belongs to an MA player. | 2 |
-| 14 | Models: no `PlayerQueue.player_id`, no queue-removed event | add both / add only `player_id` | Add both: clients can then match a queue to its player without `get_active_queue`, and drop it cleanly. | 2 |
+| # | Question | Decided | Step |
+|---|---|---|---|
+| 1 | Which queue does a player get, and what happens to it when the player is disabled, removed or merged? | Every player gets one queue at registration, and the queue is deleted with it. | 2–3 |
+| 2 | The `source_list` entry of the queue, and the `active_source` fallback | They stay the player's id, for good: the wire keeps player ids. | 2 |
+| 3 | A detached queue's state | A queue is never detached (follows from 5). | 3 |
+| 4 | Permissions and the websocket filter for restricted users | By the player the queue is attached to. The filter compares the id as it goes out, which is the player's. | 2 |
+| 5 | Transfer: what happens to the target's own queue? | It is thrown away, as today. Built as a swap of the two bindings plus clearing the queue that lands on the source, so "one player, one queue" holds at all times. | 3 |
+| 6 | Should `select_source(<queue id>)` become an attach? | Yes: it already means "this player plays that queue" (`audio_sources.py:744-746`). | 3 |
+| 7 | Queue fields that depend on the device (`crossfade_available`, `flow_mode`, volume normalisation) | Recomputed on attach; volume normalisation stays a queue setting for now. Queue settings stay with the player. | 3 |
+| 8 | Sleep timer: player or queue? | Player: it is about a room going quiet. | 3 |
+| 9 | The API resolver treats queue ids as player ids | The server keeps accepting a player id where a queue is asked for, and resolves it to the queue attached to that player. Internal code stays strict. A queue id must not collide with a player id, and must not contain `:` (the queue's item URIs are split on it) or `/` (it is a segment of the stream routes). | 1–2 |
+| 10 | Live sessions pass the player id as `queue_id` (`live_sources.py:500, 785`) | A field of their own. | 2 |
+| 11 | The Snapcast control script sends `players/cmd/*` with the queue id | Its socket is a channel inside the server. Whether the script gets the player id at stream start or uses queue commands only is settled in the plan of step 2. | 2 |
+| 12 | Play history per queue or per player | Per player: "what played in the kitchen". Old rows already hold player ids, so no migration of `media_progress`/`play_history`. | 2 |
+| 13 | Plex Connect: does its queue sync follow the player or the queue? | The player: its Plex client belongs to an MA player. | 2 |
+| 14 | Models: `PlayerQueue.player_id` and a queue-removed event | Not needed: the id on the wire is the player's, and `PLAYER_REMOVED` already drops the queue in every client. | – |
 
 ### Sizes (server sites from the recount; the rest from the audit, ±10%)
 
@@ -163,6 +193,7 @@ What is already decided is marked **Decided**. Everything else is a recommendati
 | Tests using one literal for both ids | 30 files, ~360 functions |
 | Tests passing a player-id variable as queue id | 26 files, 61 sites |
 | Stored data | 2 cache rows per queue; config node `player_queues/<player_id>`; `queue_id` column in `media_progress` and `play_history` |
+| Server sites at the API edge (step 2, from the sweep) | about 25, plus 4 model hooks |
 
 ### Runtime risks
 
@@ -176,18 +207,19 @@ What is already decided is marked **Decided**. Everything else is a recommendati
 
 ### Client impact
 
-| Client | What breaks against a new server | When it must move |
-|---|---|---|
-| Web frontend | 10 sites, among them the play state on player cards (`PlayerCard.vue:361`), following a transfer (`player_group_playback.ts:116`) and the party guest view | Same release as step 2 (ships with the server) |
-| Mobile app | Safe if the queue's `source_list` entry stays under the player id; otherwise old apps hide the queue as an "external source" | Before step 2 only if decision 2 is (b) |
-| Home Assistant | Crossfade and autoplay queue switches unavailable (`switch.py`), queue missing in diagnostics, `active_queue`/`queue_id` change format | Before or with step 2 |
-| Python client | `get(player_id)` returns None; stale entry after `PLAYER_REMOVED` | Before or with step 2 |
-| Models | Needs `PlayerQueue.player_id` and a queue-removed event | Before step 2 |
-| Desktop app, tvOS | Safe while `active_source` holds the queue id whenever a queue plays | No change needed |
-| In-repo: Snapcast control script, Plex Connect | See decisions 11 and 13 | With step 2 |
+With the player's id on the wire, no client has to change for the ids.
+
+| Client | Change |
+|---|---|
+| Web frontend | None for the ids. The leader question is removed (music-assistant/frontend#3666); in step 3 the selection also follows a stopped queue. |
+| Mobile app, desktop app, tvOS | None |
+| Home Assistant | None |
+| Python client | None |
+| Models | One additive release: the export hook of step 2 |
+| In-repo: Snapcast control script, Plex Connect | See decisions 11 and 13 |
 
 ### Out of scope
 
-- A seamless hand-over as a requirement (step 4 is optional).
-- A UI to browse or restore parked queues (only relevant if decision 5 is (a)).
+- Keeping the target's own queue on a move (dropped 2026-12-17; a small change later, because a move is a swap).
+- A UI to browse or restore parked queues: there are none.
 - The streaming usage-policy guards in the repo's CLAUDE.md: this plan does not touch them.
