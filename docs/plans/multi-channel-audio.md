@@ -1,6 +1,7 @@
 # Multi-channel audio: surround sources on players that can play them
 
-Status: decided with the maintainer on 2026-11-20, revised with him on 2026-12-11. Story: #494.
+Status: decided with the maintainer on 2026-11-20, revised with him on 2026-12-11 and
+2026-12-22. Story: #494.
 Owner: Marcel van der Veldt. This is the technical companion of the story on the project board,
 written so it can be fed to an agent for implementation.
 
@@ -41,16 +42,17 @@ Music Assistant plays every source as stereo.
 
 ## Concept
 
-A provider says how many channels its player takes, the user turns surround output on, and the
-player gets every stream in that layout.
+A provider says how many channels its player takes, the user chooses 5.1 or 7.1 as the output
+of that player, and the player gets every stream in that layout.
 
 - The channel counts are part of the playable formats of a player: each codec in that table lists
   the channel counts the player takes it in, two unless it says more. The same table already
   gives the codecs, sample rates and bit depths.
 - A device says what it accepts, not which speakers hang on it: an HDMI output often takes eight
-  channels with a 5.1 set behind it. So a player whose table lists six or eight channels gets a
-  setting "Surround output" (off, 5.1 or 7.1), off by default. A player that lists nothing, or
-  whose setting is off, gets exactly what it gets today.
+  channels with a 5.1 set behind it. So the user chooses. The setting "Output channel mode"
+  (stereo, left, right or mono today) also offers 5.1 and 7.1 on a player whose table lists six
+  or eight channels. Stereo stays the default: a player that lists nothing, or that is not set
+  to 5.1 or 7.1, gets exactly what it gets today.
 - A stream to a surround player always has the same channel count and channel order: the order of
   FLAC and WAVE (front left, front right, centre, LFE, back left, back right, then side left and
   side right for 7.1). It does not change between tracks, so gapless playback, crossfade and flow
@@ -63,10 +65,13 @@ player gets every stream in that layout.
 - Everything on the normal path keeps working for a surround stream: buffer, seek, pacing, volume
   normalisation, crossfade, and every DSP filter that does not depend on left and right.
 
-## Decisions (2026-11-20, revised 2026-12-11)
+## Decisions (2026-11-20, revised 2026-12-11 and 2026-12-22)
 
-1. General support for every player that can take surround, starting with a sound card or HDMI
-   output through a provider. That lets the community provider stop reading files itself.
+1. General support for every player that can take surround: the core is general and a provider
+   lists what its players take. This story concentrates on the whole core and on Sendspin
+   (revised 2026-12-22). Once the core is in, any other provider can list surround for its
+   players by itself, community providers included. That lets the community provider of
+   music-assistant/community-catalog#46 stop reading files itself.
 2. Sources: everything that already reports its channel count. Own files (`helpers/tags.py:803`),
    Plex (`providers/plex/__init__.py:1142`), Jellyfin (`providers/jellyfin/parsers.py:206`), Emby
    (`providers/emby/parsers.py:462`), OpenSubsonic (`providers/opensubsonic/parsers.py:161`),
@@ -80,14 +85,33 @@ player gets every stream in that layout.
    skipped. DSP per centre, surround and subwoofer is a later step.
 5. A built-in upmixer for stereo sources: a select on a surround player, with "front speakers
    only" as the default.
-6. Order: the core and a provider that lists surround (step 1), the upmixer (2), the first
-   providers: MPD, DLNA and RAAT (3), Sendspin sessions and combined surround sets (4), a
-   Sendspin player that plays surround itself (5), DSP per channel (6).
+6. Order of building (revised 2026-12-22): the core first (step 1), then Sendspin: the session
+   part of step 4 and a Sendspin player that plays surround itself (step 5). RAAT follows
+   Sendspin. Other players that may take surround, such as MPD and DLNA (the rest of step 3)
+   and Sonos (research), are the very last step. The upmixer (step 2), the combined surround
+   sets (the rest of step 4) and DSP per channel (step 6) depend on none of those players. The
+   steps keep their numbers.
 7. The channel counts a player takes are part of its playable formats, not a property of their
    own. One table then says which codecs carry surround to a player, and it can later hold codecs
    a player decodes itself.
-8. One general setting "Surround output" (off, 5.1, 7.1), off by default, on every player whose
-   table lists six or eight channels. No provider builds a setting of its own for it.
+8. Surround is a choice in the existing setting "Output channel mode" (revised 2026-12-22,
+   proposed in the community thread on Discord): 5.1 and 7.1 next to stereo, left, right and
+   mono, on every player whose table lists six or eight channels, with stereo as the default.
+   The choices exclude each other, so one list holds them and surround gets no setting of its
+   own. No provider builds one either.
+
+## What depends on what
+
+- Step 1 comes first: every other step builds on its format choices, buffer and fold.
+- Sendspin is next. A Sendspin player gets surround from step 4 on: until then step 1 keeps a
+  protocol that syncs natively on stereo. Step 5 needs the session part of step 4 (the session
+  takes the width of its widest member and every member converts from it), not the combined
+  surround sets.
+- Step 5 also needs a client that offers six or eight channels: sendspin-cpp-cli for real use,
+  the Python client for tests. Both are listed under step 5.
+- Steps 2 and 3 need step 1 only. The combined surround sets need the session part of step 4.
+- RAAT through its Sendspin bridge needs steps 4 and 5 instead of step 3 (see step 3).
+- Step 6 builds on step 1.
 
 ## What FFmpeg does (measured)
 
@@ -117,11 +141,23 @@ field has a default, so the 17 providers that give a table of their own keep wor
 `channel_layout` (`:210,318`) keeps describing the speakers (a Sonos home theater set reports
 5.1 there and still takes a stereo stream), so the two stay separate.
 
-**The setting.** A player whose table lists six or eight channels gets "Surround output" with
-the layouts the table gives (off, 5.1, 7.1), stored per protocol as the playback quality is
-(`output_codec`, `models/player_protocol.py:528`). Off is the default. A protocol can give
-another default, as it does for the playback quality (`default_playback_quality`, `:445`). It is
-a new stored value, so there is no migration step.
+**The setting.** Surround is a choice in the setting "Output channel mode"
+(`CONF_ENTRY_OUTPUT_CHANNELS`, `constants.py:566`, key `output_channels`; added to the settings
+of a player in `controllers/config/players.py:1313`). Its choices today are stereo, left, right
+and mono. A player whose table lists six or eight channels also gets the layouts the table
+gives, 5.1 and 7.1, stored as the `ChannelLayout` values `5.1` and `7.1`, and shows the setting
+as a normal one instead of an advanced one. Stereo stays the default. A protocol can give
+another default, as it does for the playback quality (`default_playback_quality`,
+`models/player_protocol.py:445`). The value is stored per protocol under the key it has today
+(`get_output_channels`, `controllers/streams/audio.py:1700`), so there is no migration step.
+
+That function falls back to the value of the player's own protocol, and a protocol that rides
+on another one reads the value of that one. A 5.1 or 7.1 that reaches a protocol whose table
+does not list that many channels counts as stereo. Whoever reads the setting today takes
+every value but stereo as one channel: `_output_format` (`controllers/streams/audio.py:5834`)
+and the squeezelite bridge (`providers/squeezelite/sendspin_bridge.py:1048-1056`). Both ask
+the helper below instead. A combined set hides the setting
+(`providers/sendspin/multi_channel.py:480`) and keeps doing so.
 
 **One helper answers "which layout does this player take now".** The format choices and the
 buffer both ask it, so they cannot disagree. It returns the layout of the setting when the
@@ -186,11 +222,10 @@ layout.
 
 - FLAC, WAV and raw PCM carry the layout when the player's table says so. MP3 and AAC stay
   stereo.
-- The output channels setting (stereo, left, right, mono; `constants.py:567`) is not offered for
-  a player with surround output on, and a value stored earlier is ignored: `get_player_output_plan`
-  (`controllers/streams/audio.py:1583-1609`) would fold the stream with it otherwise. That
-  function also picks the channel of a speaker of a combined set and splits the bass for a
-  subwoofer (`:1612-1617`); step 1 leaves both as they are.
+- `get_player_output_plan` (`controllers/streams/audio.py:1583-1609`) builds a pan from the
+  setting for left, right and mono. For 5.1 and 7.1 it builds none: the stream keeps its
+  layout. That function also picks the channel of a speaker of a combined set and splits the
+  bass for a subwoofer (`:1612-1617`); step 1 leaves both as they are.
 - The server writes the header of every WAV output itself (`create_streaming_wave_header`,
   `helpers/audio.py:204`; called from `helpers/ffmpeg.py:583`,
   `controllers/streams/file_stream.py:296`, `live_sources.py:96` and
@@ -257,12 +292,12 @@ counts). A stereo source on a surround stream is not.
 **What it leaves alone.** The pacing on the stream endpoints
 (`controllers/streams/constants.py:140`), the filesystem-only background analysis
 (`controllers/streams/audio_analysis.py:1665`) and the rule that decoded audio is never written
-to disk. No stored data changes; the surround output setting is a new value.
+to disk. No stored data changes: the setting keeps its key and gets two new values.
 
 **For provider authors.** A surround player in `_demo_player_provider`, and a paragraph in
 `DEVELOPMENT.md`: list the channel counts in the playable formats, play the server's stream,
-expect one fixed format in FLAC order for everything from the queue once the user turned
-surround output on, with stereo sources on the front pair.
+expect one fixed format in FLAC order for everything from the queue once the user chose 5.1
+or 7.1, with stereo sources on the front pair.
 
 **What the community provider then does.** It lists six or eight channels in its playable
 formats and plays the server's stream for every source, as it does for stereo today
@@ -276,7 +311,7 @@ card.
    right level.
 2. The core: the channel counts in the playable formats, the setting, the helper, the buffer
    width, the format choices, the output, the DSP fixes. It does nothing until a provider lists
-   more than two channels and the user turns the setting on.
+   more than two channels and the user chooses 5.1 or 7.1.
 3. The demo surround player and the text for provider authors.
 
 Size: large, most of it tests. Files: `controllers/streams/audio.py`, `audio_buffer.py`,
@@ -298,7 +333,7 @@ To decide with the maintainer at the start of this step:
 
 ## Step 2: the upmixer
 
-A select "Stereo sources" on a player with surround output on, a new stored value per protocol
+A select "Stereo sources" on a player set to 5.1 or 7.1, a new stored value per protocol
 (new data, so no migration step):
 
 - **Front speakers only** (default): what step 1 does.
@@ -338,7 +373,7 @@ on a two-channel signal, so it never engages on a fixed 5.1 stream. A fourth cho
 as stereo" would need a stream that changes format between tracks, which costs gapless playback
 and crossfade across such a change. It is left out until someone asks.
 
-## Step 3: the first providers: MPD, DLNA and RAAT
+## Step 3: other providers: RAAT, MPD and DLNA
 
 What can feed an AV receiver or a surround sound card, checked in source code and manuals:
 
@@ -356,7 +391,8 @@ What can feed an AV receiver or a surround sound card, checked in source code an
 | The same, with Snapcast | Possible in the library, but every client of a stream gets the same format |
 
 So this step lists six and eight channels in the playable formats of these providers. The
-setting of step 1 then shows up on their players, off by default.
+choices 5.1 and 7.1 of step 1 then show up on their players, with stereo as the default. RAAT
+comes after Sendspin; MPD and DLNA are the last step of this plan.
 
 - **MPD** is offered WAV and MP3 (`providers/mpd/player.py:130-133`: FLAC does not work there
   for an endless stream), and its default playback quality is the compressed one (`:136`). MP3
@@ -364,12 +400,20 @@ setting of step 1 then shows up on their players, off by default.
   so. To verify on a real MPD: that it reads the WAV header of step 1 from an endless HTTP
   stream, and the channel order on an HDMI output.
 - **DLNA** uses the default table (WAV, FLAC and MP3), so WAV and FLAC list the wide counts. A
-  receiver or television that plays stereo only is not affected while the setting is off.
+  receiver or television that plays stereo only is not affected while the setting stays on
+  stereo.
 - **RAAT** (`marcelveldt/ma-provider-raat`, in the community catalog): the endpoint reports
   every format as sample rate, bit depth and channel count (`raat/device.py:141`). The provider
   keeps the stereo ones (`raat/device.py:54`, `raat/bridge.py:88`, `raat/player.py:191`) and
   pulls PCM from the server (`raat/player.py:347`). It passes the channel counts on in its table
   and asks for the layout the helper gives.
+- **RAAT through its Sendspin bridge**: every RAAT endpoint is also a Sendspin player through
+  its bridge (`RaatBridgeManager.qualifies`, `raat/bridge.py:551`), which offers one fixed
+  stereo format (`bridge_format`, `:82`). A bridge that offers a six-channel format of the
+  endpoint gets surround as any Sendspin player of step 5, also in a group. The bridge role of
+  the server carries two channels today (`BRIDGE_CHANNELS`, `providers/sendspin/bridge_role.py:45`;
+  read in `providers/sendspin/playback.py:2668` and `provider.py:2584`). Whether RAAT takes its
+  own stream, its bridge or both is decided when RAAT is picked up.
 
 Size: small per provider. Another provider follows when someone shows a device that plays it.
 
