@@ -66,6 +66,7 @@ A set comes to exist in one of two ways:
 3. Composing lives in the provider of the protocol, and only Sendspin does it: the set is one
    Sendspin protocol, built on new fields of the Sendspin spec. Decided on 2026-11-18 (see
    [Phase 2](#phase-2-composed-sets)); this replaces the builtin provider of 2026-11-17.
+   Confirmed on 2026-12-22: other players do not get composing.
 4. A delivered set continues on one existing player: the Apple TV for a home theater set, one
    speaker of a pair (its primary or leader). Its id, Home Assistant entity, queue and settings
    stay. The players of the other speakers are removed, with their settings, and return as new
@@ -515,5 +516,7 @@ sets of 2a and 2b.
   has no switch.
 - Chromecast removes a child that is identified later with its own call, not with
   `remove_absorbed_players`.
-- Combined pairs of AirPlay speakers, or through the Sendspin bridge, were asked for in a comment
-  on #492 and are not built. Those speakers keep a sync group with left or right per speaker.
+
+Not planned: combined pairs of AirPlay speakers, or through the Sendspin bridge, which were
+asked for in a comment on #492. Composing stays a Sendspin feature (decision 3), and those
+speakers keep a sync group with left or right per speaker.

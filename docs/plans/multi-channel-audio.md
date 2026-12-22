@@ -7,7 +7,8 @@ written so it can be fed to an agent for implementation.
 
 No step is built yet (2026-12-22). Each step has an issue of its own: #563 (step 1), #564
 (step 2), #565 (step 3), #566 (step 4), #567 (step 5), #568 (step 6), #569 (the Tidal research)
-and #570 (the docs).
+and #570 (the docs). The Sendspin clients of step 5 have two more: #712 (sendspin-cpp and its
+command line player) and #713 (the Python client of aiosendspin and a test through the server).
 
 Claims marked "verified" were checked on server `dev` at `5074526f9` (2026-12-21), models
 `1.1.270` and aiosendspin `14.0.0` (the versions that server pins), the Sendspin spec `main` at
@@ -99,6 +100,9 @@ of that player, and the player gets every stream in that layout.
    mono, on every player whose table lists six or eight channels, with stereo as the default.
    The choices exclude each other, so one list holds them and surround gets no setting of its
    own. No provider builds one either.
+9. Combining speakers into one multi-channel player stays a Sendspin feature (2026-12-22): the
+   sets that exist for stereo and 2.1 grow to surround layouts in step 4. Other players do not
+   get it.
 
 ## What depends on what
 
@@ -546,18 +550,23 @@ rest of the house. This is the Local Audio app.
   (`server/roles/player/capabilities.py:16,22`). Opus is mono or stereo (`:51`). Storing a
   multichannel group of more than one speaker on a player raises a `ValueError` unless one of the
   player's formats has exactly as many channels as the group has speakers
-  (`set_multichannel_group`, `server/roles/player/v1.py:610-624`).
+  (`set_multichannel_group`, `server/roles/player/v1.py:610-624`). Measured on 14.0.0 with a
+  tone per channel: the FLAC encoder and the PCM path of the server carry six channels, each
+  in its place. No surround stream has gone through a whole session to a client yet (#713).
 - **sendspin-cpp** takes up to eight channels (`src/protocol_messages.h:571`) and hands the
   audio on in stream order. Storing a multichannel group on the player is open
-  (Sendspin/sendspin-cpp#310).
+  (Sendspin/sendspin-cpp#310); a player with more than one output needs it to say which
+  output plays which channel (#712).
 - **The client** (`Sendspin/sendspin-cpp-cli`) offers one channel count: two whenever the device
   takes two (`advertised_channels`, `src/supported_formats.cpp:51-59`), so a normal sound card
   never offers six. It has no channel map. ALSA orders 5.1 differently from FLAC, so without a map
   the centre and LFE swap places with the surrounds. The Local Audio app
   (`music-assistant/local-audio-addon`, 0.3.4) has no option for the format, plays through the
-  audio server of Home Assistant and pins the client at v1.0.1.
-- **The Python client**: the client side of aiosendspin refuses a stream with more than two
-  channels (`PCMFormat`, `aiosendspin/client/models.py:136`, also on `main` at `76d2bdd`). The
+  audio server of Home Assistant and pins the client at v1.0.1. This is the client real
+  devices run (#712).
+- **The Python client**, which the tests use (#713): the client side of aiosendspin refuses a
+  stream with more than two channels (`PCMFormat`, `aiosendspin/client/models.py:136`, also on
+  `main` at `76d2bdd`). The
   player built on it (`Sendspin/sendspin-python-cli`, `main` at `92a1d34`) offers one and two
   channels only (`sendspin/audio_devices.py:147,184`). The virtual clients of the end-to-end lab
   use the same client (`labctl/sendspin_client.py` in music-assistant/end-to-end-test-lab), so a
