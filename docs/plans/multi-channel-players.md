@@ -516,7 +516,11 @@ sets of 2a and 2b.
   has no switch.
 - Chromecast removes a child that is identified later with its own call, not with
   `remove_absorbed_players`.
+- A speaker of a composed set plays exactly one channel, so a stereo speaker with a subwoofer
+  plays mono. A speaker that plays more than one channel is #717, designed in
+  [multi-channel-audio.md](multi-channel-audio.md) under step 4.
 
-Not planned: combined pairs of AirPlay speakers, or through the Sendspin bridge, which were
-asked for in a comment on #492. Composing stays a Sendspin feature (decision 3), and those
-speakers keep a sync group with left or right per speaker.
+Not planned: composing a pair out of separate AirPlay speakers, natively or through the Sendspin
+bridge, which was asked for in a comment on #492. Composing stays a Sendspin feature
+(decision 3), and those speakers keep a sync group with left or right per speaker. A stereo pair
+of HomePods made in the Home app is a delivered set and already shows as one player (#491).
