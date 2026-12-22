@@ -416,7 +416,8 @@ set's record uses the spec's values (the `id` format, the channel names).
 - Sets made elsewhere (music-assistant/server#8458): speakers that report a group the provider
   holds no set for become its multi-channel player, with the group id, the name (else the names
   of the speakers) and their channels. Only when every connected speaker that reports the group
-  reports exactly one channel, can go up in a set and was never let go of that group here, and
+  reports channels it can play (one, or front left and right on a speaker that takes two-channel
+  audio), can go up in a set and was never let go of that group here, and
   their channels make up a layout. Otherwise the speakers stay as they are and nothing is stored on
   them; a speaker whose partner is not connected yet stays a player of its own until it is. A
   speaker that reports the group of a set the provider holds joins it on the same terms. A group
@@ -458,7 +459,10 @@ elsewhere since music-assistant/server#8457 and #8458.
 **2b: subwoofer (#493).** Built in music-assistant/server#7999 (a set with a subwoofer) and #8000
 (adding a subwoofer to a stereo pair and removing it again). The layouts are `2.1`
 (`front_left`, `front_right`, `lfe`) and `1.1` (`front_center` and `lfe`). The subwoofer and a
-center speaker play the mono sum of both channels. It stays inside the stereo pipeline: the
+center speaker play the mono sum of both channels. A `2.1` set can also be one speaker on front
+left and right with a subwoofer (#717, music-assistant/server#9262): a new set of one speaker
+and a subwoofer is made that way when the speaker takes two-channel audio. It stays inside the
+stereo pipeline: the
 streams controller adds the crossover after the DSP of the set and the channel of the speaker
 (`controllers/streams/audio.py` `_get_crossover_params`). Settings of the set, each stored only
 once the user changes it; a change starts the stream again:
@@ -516,9 +520,8 @@ sets of 2a and 2b.
   has no switch.
 - Chromecast removes a child that is identified later with its own call, not with
   `remove_absorbed_players`.
-- A speaker of a composed set plays exactly one channel, so a stereo speaker with a subwoofer
-  plays mono. A speaker that plays more than one channel is #717, designed in
-  [multi-channel-audio.md](multi-channel-audio.md) under step 4.
+- A speaker of a composed set plays one channel, or front left and right (#717). More than two
+  channels on one speaker come with step 4 of [multi-channel-audio.md](multi-channel-audio.md).
 
 Not planned: composing a pair out of separate AirPlay speakers, natively or through the Sendspin
 bridge, which was asked for in a comment on #492. Composing stays a Sendspin feature

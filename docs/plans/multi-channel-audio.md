@@ -9,8 +9,8 @@ No step is built yet (2026-12-22). Each step has an issue of its own: #563 (step
 (step 2), #565 (step 3), #566 (step 4), #567 (step 5), #568 (step 6), #569 (the Tidal research)
 and #570 (the docs). Step 5 has three more: #712 (sendspin-cpp and its command line player),
 #713 (the Python client of aiosendspin and a test through the server) and #716 (the Local Audio
-app). A speaker of a combined player that plays more than one channel is #717, which needs none
-of the steps.
+app). A speaker of a combined player that plays both front channels is #717, which needed none
+of the steps and is built (music-assistant/server#9262, music-assistant/frontend#3734).
 
 Claims marked "verified" were checked on server `dev` at `5074526f9` (2026-12-21), models
 `1.1.270` and aiosendspin `14.0.0` (the versions that server pins), the Sendspin spec `main` at
@@ -113,7 +113,7 @@ of that player, and the player gets every stream in that layout.
    get it.
 10. A speaker of a combined player plays one or more channels (2026-12-22): a Sendspin client
     can drive more than one speaker, so a stereo speaker is the front pair next to a subwoofer.
-    One or two channels per speaker need none of the steps and are built first (#717); more than
+    One or two channels per speaker need none of the steps and are built (#717); more than
     two come with the combined surround sets of step 4.
 
 ## What depends on what
@@ -546,8 +546,8 @@ To decide with the maintainer at the start of this step:
 Decided with the maintainer on 2026-12-22 (decision 10), after the community thread asked for a
 stereo amplifier as the front pair next to a subwoofer and surround speakers, and for three
 stereo players that together play 5.1. It comes in two parts: one or two channels per speaker
-are built first, as #717, inside the stereo pipeline; more than two come with the combined
-surround sets of this step.
+are built, as #717, inside the stereo pipeline; more than two come with the combined surround
+sets of this step.
 
 The design:
 - A speaker of a set holds a list of channels, one to eight, in the order of the channels in its
@@ -558,18 +558,28 @@ The design:
   stored on a client (see step 5).
 - The API takes one channel or a list of channels per speaker
   (`players/create_multi_channel_player` and `players/add_multi_channel_speaker`, and the two
-  methods of the provider interface behind them), with a new API schema version. One channel
-  keeps working.
+  methods of the provider interface behind them). One channel keeps working. The API schema
+  version stays as it is: only the bundled frontend calls these commands.
 - The group stored on a speaker lists every channel it plays, in stream order, and a set that
   speakers report with more than one channel each is recognised.
 - The channel setting of a speaker shows its channels as one choice, such as "Left + right".
 
-Part one (#717):
+Part one (#717), built in music-assistant/server#9262 and music-assistant/frontend#3734:
+- Until part two a speaker holds one channel, or front left and front right; any other list is
+  refused.
 - A speaker that holds front left and front right gets the stereo signal as it is, through the
   crossover settings of the set when it has a subwoofer. `2.1` can then be two devices: a stereo
   speaker and a subwoofer.
 - A new set of one speaker and a subwoofer plays the speaker in stereo when its client takes
   two-channel audio, and the mono sum when it takes one channel only.
+- A speaker on front left and right is always streamed in a two-channel format, also when its
+  client lists or asks for a one-channel format first. When the codec it is streamed in has no
+  two-channel format, it gets the codec of its first two-channel format.
+- A set keeps at least two speakers, so the subwoofer of a stereo speaker is not removed: the
+  set is taken apart instead.
+- Checked on real devices (2026-12-22): a Home Assistant Connect AUX-2 with a Home Assistant
+  Voice PE as its subwoofer plays stereo, mono on Center and stereo again. Neither firmware
+  stores a set yet, and a client that lists a one-channel format first ran in unit tests only.
 - Sets that exist stay as they are stored (decided 2026-12-22): the main speaker of a `1.1` set
   keeps playing mono until the user picks "Left + right" in its channel setting.
 - Stored data (decided 2026-12-22): `speaker_<n>_channel` keeps its name and holds a list. A
