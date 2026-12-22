@@ -19,6 +19,12 @@ run with FFmpeg 9.0.2 on synthetic audio with a different tone per channel. Path
 a line number no longer fits, find the code by the name given with it. A second reviewer checked
 the design of steps 1 to 4 against the code on 2026-11-20; what it found is worked in.
 
+Words: multi-channel is the name of the feature and the word in code, the API and the UI, next
+to a channel count, a `ChannelLayout` and a `SpeakerChannel`. Surround is shorthand, in this
+plan and in the user docs, for audio with more than two channels (5.1 or 7.1). It is not a name
+in code: a stereo pair is a multi-channel player too, so multi-channel alone does not say "more
+than two channels".
+
 ## Problem
 
 Music Assistant plays every source as stereo.
