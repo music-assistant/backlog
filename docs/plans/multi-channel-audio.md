@@ -7,8 +7,10 @@ written so it can be fed to an agent for implementation.
 
 No step is built yet (2026-12-22). Each step has an issue of its own: #563 (step 1), #564
 (step 2), #565 (step 3), #566 (step 4), #567 (step 5), #568 (step 6), #569 (the Tidal research)
-and #570 (the docs). The Sendspin clients of step 5 have two more: #712 (sendspin-cpp and its
-command line player) and #713 (the Python client of aiosendspin and a test through the server).
+and #570 (the docs). Step 5 has three more: #712 (sendspin-cpp and its command line player),
+#713 (the Python client of aiosendspin and a test through the server) and #716 (the Local Audio
+app). A speaker of a combined player that plays more than one channel is #717, which needs none
+of the steps.
 
 Claims marked "verified" were checked on server `dev` at `5074526f9` (2026-12-21), models
 `1.1.270` and aiosendspin `14.0.0` (the versions that server pins), the Sendspin spec `main` at
@@ -93,7 +95,7 @@ of that player, and the player gets every stream in that layout.
 5. A built-in upmixer for stereo sources: a select on a surround player, with "front speakers
    only" as the default.
 6. Order of building (revised 2026-12-22): the core first (step 1), then Sendspin: the session
-   part of step 4 and a Sendspin player that plays surround itself (step 5). RAAT follows
+   part of step 4 and surround on one Sendspin player (step 5). RAAT follows
    Sendspin. Other players that may take surround, such as MPD and DLNA (the rest of step 3)
    and Sonos (research), are the very last step. The upmixer (step 2), the combined surround
    sets (the rest of step 4) and DSP per channel (step 6) depend on none of those players. The
@@ -109,6 +111,10 @@ of that player, and the player gets every stream in that layout.
 9. Combining speakers into one multi-channel player stays a Sendspin feature (2026-12-22): the
    sets that exist for stereo and 2.1 grow to surround layouts in step 4. Other players do not
    get it.
+10. A speaker of a combined player plays one or more channels (2026-12-22): a Sendspin client
+    can drive more than one speaker, so a stereo speaker is the front pair next to a subwoofer.
+    One or two channels per speaker need none of the steps and are built first (#717); more than
+    two come with the combined surround sets of step 4.
 
 ## What depends on what
 
@@ -121,6 +127,9 @@ of that player, and the player gets every stream in that layout.
   the Python client for tests. Both are listed under step 5.
 - Steps 2 and 3 need step 1 only. The combined surround sets need the session part of step 4.
 - RAAT through its Sendspin bridge needs steps 4 and 5 instead of step 3 (see step 3).
+- A speaker of a combined player that plays both front channels (#717) needs no step: it stays
+  inside the stereo pipeline. More than two channels on one speaker need the combined surround
+  sets of step 4.
 - Step 6 builds on step 1.
 
 ## What FFmpeg does (measured)
@@ -531,12 +540,46 @@ To decide with the maintainer at the start of this step:
   of its own, which is played 10 dB louder than the others by convention.
 - Which layouts between stereo and the full surround sets go into the table, now that only a
   layout in the table lets a set grow or be recognised.
-- How a speaker of a set plays more than one channel: a stereo amplifier as the front pair next
-  to a subwoofer and surround speakers, or three stereo players that together play 5.1. The
-  maintainer named it as in scope (2026-12-21). The record of a set holds one channel per speaker
-  today, so this touches stored data.
 
-## Step 5: a Sendspin player that plays surround itself
+### A speaker that plays more than one channel
+
+Decided with the maintainer on 2026-12-22 (decision 10), after the community thread asked for a
+stereo amplifier as the front pair next to a subwoofer and surround speakers, and for three
+stereo players that together play 5.1. It comes in two parts: one or two channels per speaker
+are built first, as #717, inside the stereo pipeline; more than two come with the combined
+surround sets of this step.
+
+The design:
+- A speaker of a set holds a list of channels, one to eight, in the order of the channels in its
+  stream (`SetSpeaker`). The layout of the set is every channel of all its speakers together,
+  each channel once, looked up in `LAYOUT_CHANNELS` as today. A set keeps at least two speakers.
+- A speaker gets no more channels than its client takes: one of its formats has that many
+  channels. This is the rule of the spec, and aiosendspin raises when a group that breaks it is
+  stored on a client (see step 5).
+- The API takes one channel or a list of channels per speaker
+  (`players/create_multi_channel_player` and `players/add_multi_channel_speaker`, and the two
+  methods of the provider interface behind them), with a new API schema version. One channel
+  keeps working.
+- The group stored on a speaker lists every channel it plays, in stream order, and a set that
+  speakers report with more than one channel each is recognised.
+- The channel setting of a speaker shows its channels as one choice, such as "Left + right".
+
+Part one (#717):
+- A speaker that holds front left and front right gets the stereo signal as it is, through the
+  crossover settings of the set when it has a subwoofer. `2.1` can then be two devices: a stereo
+  speaker and a subwoofer.
+- A new set of one speaker and a subwoofer plays the speaker in stereo when its client takes
+  two-channel audio, and the mono sum when it takes one channel only.
+- Sets that exist stay as they are stored (decided 2026-12-22): the main speaker of a `1.1` set
+  keeps playing mono until the user picks "Left + right" in its channel setting.
+- Stored data (decided 2026-12-22): `speaker_<n>_channel` keeps its name and holds a list. A
+  single value, as 2.11 stored it, reads as a list of one. There is no migration step.
+
+Part two, with this step: a speaker with more than two channels, such as a 5.1 player next to
+separate rear speakers, gets a stream as wide as its list, with its channels in that order. It
+needs the wide session of this step.
+
+## Step 5: surround on one Sendspin player
 
 For a computer with a surround sound card, or on an HDMI input of a receiver, in sync with the
 rest of the house. This is the Local Audio app.
