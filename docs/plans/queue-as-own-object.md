@@ -1,6 +1,6 @@
 # Queues that can move between players
 
-Status: the route in four steps is agreed and all four are in scope; the design decisions are taken (2026-12-17). A step's plan reports it when the code forces something else. Step 1 is being built (#667). Epic: #666. This is the technical companion of the epic on the project board.
+Status: done. All four steps are merged and in the 2.12 beta, and Sonos speakers follow the same route (#723). Epic: #666. What follows is the plan as it was agreed on 2026-12-17.
 
 Based on read-only audits of the server, the clients and the stored data (server `dev` at `4a836bfaa`, 2026-12-13).
 The section "Taking the leader out of a group" was added on 2026-12-16 and checked on server `dev` at `c442d2a3e` and frontend `main` at `a55b2b1b7`.
