@@ -435,16 +435,16 @@ States carry a non-secret prefix: `w.` for the web, `n.` when the `return_url` u
 scheme `musicassistant://`. The portal callback page forwards `n.` states to the app (section 6).
 
 **Callback base (`WebserverController.get_auth_callback_base`).** Modelled on Home Assistant's
-internal and external URL split. Inputs: the transport and the origin of the current request (the
-`Origin` header of the HTTP request or websocket upgrade, else scheme plus `Host`).
+internal and external URL split. Inputs: the transport, the `return_url` the client wants to come
+back to, and the host the client reached the server on.
 
 | transport | callback base | callback URL |
 |---|---|---|
-| INGRESS | none (the user is already signed in; redirect methods are not offered) | none |
+| INGRESS | none (the user is already signed in; a redirect sign-in is refused) | none |
 | REMOTE, client sent `code_challenge` and `redirect_target "app"` | `https://app.music-assistant.io` | `https://app.music-assistant.io/auth/callback/` |
 | REMOTE, otherwise (legacy clients send no challenge) | as today (server#6826, #6849): `external_url` when set, else `base_url` | `<base>/auth/callback` |
-| DIRECT, origin host known | the request origin | `<origin>/auth/callback` |
-| DIRECT, otherwise | `external_url` when set, else `base_url` | `<base>/auth/callback` |
+| DIRECT, the client is on the External URL (its `return_url` or the request host is on it) | `external_url` | `<external_url>/auth/callback` |
+| DIRECT, otherwise | `base_url` | `<base_url>/auth/callback` |
 
 The REMOTE split is by "the client sent a challenge". An old web app or mobile app on the remote
 connection keeps the External URL callback of server#6826 and #6849; only a client that sends a
@@ -456,10 +456,10 @@ depend on the External URL being reachable from where the user is.
 (`auth.py:2632-2655`); its tests (`tests/test_webserver_auth.py:1462-1600`) carry over as the
 legacy cases. Reuse `APP_MA_HOST` (`constants.py:71`) for the app origin.
 
-"Known" means loopback, one of `publish_addresses` (`controller.py:621-623`), the host of
-`base_url` or the host of `external_url`. An unknown origin is never echoed into a redirect URI.
-This also covers hairpin NAT: a LAN browser on the LAN address gets the LAN callback even when
-`external_url` is set but unreachable from inside.
+The callback base is always the External URL or the base URL, never an address taken from a
+request header, so a redirect URI can only be an address the server itself names. A direct client
+that is not on the External URL gets the base URL. This also covers hairpin NAT: a LAN browser
+gets the LAN callback even when `external_url` is set but unreachable from inside.
 
 There is one fixed callback path, `/auth/callback`, without a `provider_id` query; the provider is
 looked up from `state`. A `provider_id` query on an incoming callback is ignored.
@@ -509,9 +509,8 @@ auth/authorization_url(
 ```
 
 On failure the response keeps today's shape `{"authorization_url": None, "error": ...}`
-(`auth.py:1083-1087`). The websocket variant validates `return_url` exactly as the HTTP variant does
-(`controller.py:1184-1188`); `is_allowed_redirect_url` takes an aiohttp request today
-(`redirect_validation.py:29`), so it gets a sibling that takes the origin host. `redirect_target
+(`auth.py:1083-1087`). The websocket variant validates `return_url` with the same
+`is_allowed_redirect_url` as the HTTP variant (`controller.py:1184-1188`). `redirect_target
 "app"` is allowed only on REMOTE and requires a client challenge. `purpose "test"` is internal to
 the setup flow. A start beyond the pending cap fails with `RateLimited` (HTTP 429 on the HTTP
 route).
@@ -1208,9 +1207,10 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
   must never redirect to a URL from the query, must validate state and code shapes, and must not
   load third-party script. Remote passkeys share one RP ID; a credential only verifies at the server
   that stored its public key, and the user name carries the server name.
-- **Hairpin NAT and registered URIs.** Preferring a known request origin covers an unreachable
-  `external_url` on the LAN, but every callback URL a household uses must be registered at its IdP.
-  The setup flow lists all three.
+- **Hairpin NAT and registered URIs.** The base URL as callback for a LAN client covers an
+  unreachable `external_url` on the LAN, but every callback URL a household uses must be registered
+  at its IdP. The setup flow lists them: the base URL, the External URL and, for a public issuer,
+  the remote app.
 - **`email_verified` semantics differ per IdP.** Keycloak admins must tick "email verified";
   Authentik, Authelia and Pocket ID mark emails verified. Documented per preset. Only an email an
   admin set ever auto-links.
@@ -1248,7 +1248,7 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
 ## Verification
 
 - Server: `tests/controllers/webserver/test_login_flow.py` (store TTL, single use and refusal at
-  the cap; S256; the callback base matrix per transport and origin; Home Assistant `client_id` per target;
+  the cap; S256; the callback base matrix per transport; Home Assistant `client_id` per target;
   `hass_auth` following `hass` load and unload; the legacy path byte-identical to today; code path
   failures; remote completion; rate limiting), next to the existing `test_auth_callback.py` and
   `test_ingress_auth.py`. Migration from a v5 fixture run twice. The linking matrix against a fake
