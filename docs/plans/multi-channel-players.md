@@ -6,13 +6,13 @@ is the technical companion of the epic on the project board, written so it can b
 Delivered: phase 1 with the delivered sets of every brand below (#485 to #491), 2a the stereo pair
 of Sendspin speakers with the spec fold-in (#492), 2b the subwoofer (#493) and the docs (#495).
 2c, multi-channel audio, is a story of its own (#494) with its own plan
-([multi-channel-audio.md](multi-channel-audio.md)). What is still open is listed under
-[Still open](#still-open).
+([multi-channel-audio.md](multi-channel-audio.md)); it added the sets from 3.0 to 7.1. What is
+still open is listed under [Still open](#still-open).
 
 This document describes what is built, checked on server `dev` at `5074526f9` (2026-12-21), which
-pins `music-assistant-models==1.1.270` and has API schema version 135. Paths are relative to
-`music_assistant/` in the server unless they name another repository. The design as built is
-documented in the server itself:
+pins `music-assistant-models==1.1.270` and has API schema version 135. What the audio plan changed
+in phase 2 was checked at `e3a10f63d` (2026-12-26). Paths are relative to `music_assistant/` in the
+server unless they name another repository. The design as built is documented in the server itself:
 - `controllers/players/README.md` ("Player Types and Protocol Roles") and
   `controllers/players/SCENARIOS.md` (APPEAR-10, AWAY-35, RESTART-9, SET-1 to SET-5, GROUP-62 to
   GROUP-64, VOLUME-6);
@@ -370,22 +370,28 @@ set's record uses the spec's values (the `id` format, the channel names).
   own (`providers/sendspin/playback.py` `SendspinPlaybackSession`).
 - A channel is a `SpeakerChannel` of the models (`front_left`, `front_right`, `front_center`,
   `lfe`, ..., the names of the spec), next to `ChannelLayout`. The layouts the provider combines
-  are `stereo`, `2.1` and `1.1` (`LAYOUT_CHANNELS`, see 2b).
+  are `stereo`, `2.1` and `1.1` (see 2b), and `3.0`, `3.1`, `4.0`, `4.1`, `5.0`, `5.1` and `7.1`
+  (`LAYOUT_CHANNELS`, see step 4 of the audio plan).
 
 **Commands** (`controllers/players/multi_channel.py`), for a provider with
 `ProviderFeature.CREATE_MULTI_CHANNEL_PLAYER`; Sendspin is the only one:
 - `players/create_multi_channel_player(provider, name, members)`: `members` maps the player id of
-  each speaker to its `SpeakerChannel`; every speaker needs a channel of its own.
+  each speaker to its `SpeakerChannel`, or to a list of them; every speaker needs channels of its
+  own.
 - `players/add_multi_channel_speaker(player_id, speaker, channel)` and
   `players/remove_multi_channel_speaker(player_id, number)`, by the number in `speaker_<n>_*`.
-  Both are refused when the speakers would make up no layout. A removed speaker comes back as a
-  player of its own; the speakers after it move up a number.
+  Both take an optional second speaker, for a pair that goes in or out in one step, and both are
+  refused when the speakers would make up no layout. A removed speaker comes back as a player of its
+  own; the speakers after it move up a number.
 - `players/multi_channel_candidates(provider)`: the players whose speaker can go up in a set. A
   speaker already in a set, a bridge (which rides on another protocol of its device) and a web
   player cannot.
+- `players/multi_channel_candidate_channel_counts(provider)`: how many channels the speaker of each
+  candidate can play together.
 - `players/multi_channel_layouts(provider)`: each layout with its channels in order.
-- The provider implements `create_multi_channel_player`, `add_multi_channel_speaker`,
-  `remove_multi_channel_speaker`, `get_multi_channel_candidates` and `get_multi_channel_layouts`
+- The provider implements `create_multi_channel_player`, `add_multi_channel_speakers`,
+  `remove_multi_channel_speakers`, `get_multi_channel_candidates`,
+  `get_multi_channel_candidate_channel_counts` and `get_multi_channel_layouts`
   (`models/player_provider.py`), on its own protocol ids.
 - Combining or adding removes the speaker's own Sendspin protocol with `players.remove_protocol`:
   that protocol and its settings go, and its player when no other protocol of it is left. A
@@ -393,10 +399,11 @@ set's record uses the spec's values (the `id` format, the channel names).
   player) keeps that player.
 
 **Behaviour**
-- A speaker that is away: while a main speaker is away, the other main speakers play every
-  channel; while the subwoofer is away, the main speakers play the full range. The set is
-  unavailable while none of its main speakers is connected, and the playback it leads stops. The
-  subwoofer is in the group only while a main speaker is. A speaker counts as away while it is
+- A speaker that is away: while a main speaker of a stereo pair or 2.1 is away, the other main
+  speaker plays every channel; in a set from 3.0 to 7.1 the others keep their own channels and the
+  missing one is not heard. While the subwoofer is away, the main speakers play the full range. The
+  set is unavailable while none of its main speakers is connected, and the playback it leads stops.
+  The subwoofer is in the group only while a main speaker is. A speaker counts as away while it is
   disconnected or out of the group of its set; one that left by itself comes back at the next
   playback session or with its own switch (music-assistant/server#8447).
 - Volume and mute: one level for the set, sent to every speaker; a level a speaker reports itself
@@ -416,36 +423,40 @@ set's record uses the spec's values (the `id` format, the channel names).
 - Sets made elsewhere (music-assistant/server#8458): speakers that report a group the provider
   holds no set for become its multi-channel player, with the group id, the name (else the names
   of the speakers) and their channels. Only when every connected speaker that reports the group
-  reports channels it can play (one, or front left and right on a speaker that takes two-channel
-  audio), can go up in a set and was never let go of that group here, and
-  their channels make up a layout. Otherwise the speakers stay as they are and nothing is stored on
+  reports channels it can play (more than one only on a speaker that takes audio of that many
+  channels), can go up in a set and was never let go of that group here, and their channels make up
+  a layout. Otherwise the speakers stay as they are and nothing is stored on
   them; a speaker whose partner is not connected yet stays a player of its own until it is. A
   speaker that reports the group of a set the provider holds joins it on the same terms. A group
   that fails to combine leaves its speakers untouched and is not tried again before a restart.
-- DSP: one DSP for the set, on its normal DSP page. It runs on the stereo signal before each
-  speaker takes its channel (`controllers/streams/audio.py` `get_player_output_plan`: the filters,
-  then the pan to the channel), and a filter can already target front left or front right
-  (`AudioChannel` of the models: PEQ bands, the preamp per channel, Balance). So each speaker can be
-  corrected on its own. Per speaker there is only the channel and the output delay
+- DSP: one DSP for the set, on its normal DSP page. In a stereo pair, 2.1 and 1.1 it runs on the
+  stereo signal before each speaker takes its channel (`controllers/streams/audio.py`
+  `get_player_output_plan`: the filters, then the pan to the channel), and a filter can
+  already target front left or front right (`AudioChannel` of the models: PEQ bands, the preamp per
+  channel, Balance). So each speaker can be
+  corrected on its own. A set from 3.0 to 7.1 has every speaker as a target (step 6 of the audio
+  plan). Per speaker there is only the channel and the output delay
   (`speaker_<n>_output_delay`, which also follows a delay the speaker reports itself).
 - Grouping stays inside Sendspin. Other Sendspin players join the set's session. When the set joins
   another Sendspin leader, its speakers join that session with their channels. Group members and
   leaders leave the speakers out: a group lists the set. The set is a member of sync groups and
   universal groups like any Sendspin player (SCENARIOS GROUP-62, GROUP-63).
 - The one addition outside the Sendspin provider: `get_player_output_plan` takes the channel of a
-  speaker and whether a subwoofer plays along from the caller (`channel`, `with_subwoofer`), as a
+  speaker and whether a subwoofer plays along from the caller (`channels`, `with_subwoofer`), as a
   speaker of a set is no registered protocol. The Sendspin session calls it with the set's
   protocol id, so the set's DSP applies (`provider.speaker_output()` in
   `providers/sendspin/playback.py`).
 
-**Interface** (music-assistant/frontend#3247, #3253, #3286)
+**Interface** (music-assistant/frontend#3247, #3253, #3286, #3777, #3785)
 - Every output row in a player's settings has a ⋮ menu: "Split off as its own player", and on a
   Sendspin output that can go up in a set "Make multi-channel player…".
-- The dialog asks for the layout first ("Stereo pair", "Stereo pair with subwoofer", "Speaker
-  with subwoofer"), then the other speakers, a channel each (with a swap button) and a name.
+- The dialog asks for the layout first, in one dropdown ("Stereo pair", "Stereo pair with
+  subwoofer", "Speaker with subwoofer", and "3.0" to "7.1"), then a speaker for each channel (the
+  first two with a swap button) and a name.
 - The set's settings page lists its speakers (channel, name, online or not, output delay), with
   the subwoofer settings above them. Its menu has "Take apart", and "Add subwoofer…" or "Remove
-  subwoofer". The header names the layout ("Multi-channel · Stereo pair").
+  subwoofer", and the same for a centre, surround speakers and rear speakers where a layout is
+  left. The header names the layout ("Multi-channel · Stereo pair").
 
 **Stored data.** New only, so no migration step: the set's protocol record with its speakers, the
 provider's `multi_channel_released_speakers`, and the group on the speakers. The Sendspin record of
@@ -477,17 +488,17 @@ range, the subwoofer gets one of 12 dB/octave. A player that splits the bass is 
 perfect.
 
 **2c: multi-channel audio (#494, a story of its own).** Sources with more than two channels, an
-upmix of stereo, and a pipeline and DSP that carry the channels. Planned in
-[multi-channel-audio.md](multi-channel-audio.md); its step 4 builds combined surround sets on the
-sets of 2a and 2b.
+upmix of stereo, and a pipeline and DSP that carry the channels. Described in
+[multi-channel-audio.md](multi-channel-audio.md); its step 4 built the sets from 3.0 to 7.1 on
+those of 2a and 2b.
 
 **Kept open for 2c**
 - The layout is an open list of speaker counts; a new one needs no change of the model.
 - The channel of a speaker is a channel of the spec: a `SpeakerChannel`, named after the FLAC
   channel mask, which includes the channel names of Sendspin/spec#350. Never a filter string.
 - A client that drives more than one speaker itself reports them as one group. The provider
-  leaves such a group alone today (`_find_reported_set`, `providers/sendspin/provider.py`); step 5
-  of the audio plan takes it up.
+  leaves such a group alone (`_find_reported_set`, `providers/sendspin/provider.py`), see step 5 of
+  the audio plan.
 - Every speaker keeps its own pipeline in the Sendspin session, so 2c changes what feeds a speaker
   and not how a set is built. The channel targets of the DSP grow with the layout.
 - No new API or stored value says "two".
@@ -509,8 +520,8 @@ sets of 2a and 2b.
 
 ## Still open
 
-- Firmware: Sendspin/sendspin-cpp#309, #310 and #311 (client names, multichannel groups, input
-  names) are open, so no speaker firmware stores a set yet. Writing a set to the speakers and
+- Firmware: Sendspin/sendspin-cpp#309 (client names) is merged, #310 and #311 (multichannel groups,
+  input names) are open, so no speaker firmware stores a set yet. Writing a set to the speakers and
   reading one back has only run against aiosendspin clients; the test on real speakers is the
   open item of #492.
 - Brands without support for their sets (the table under
@@ -520,8 +531,6 @@ sets of 2a and 2b.
   has no switch.
 - Chromecast removes a child that is identified later with its own call, not with
   `remove_absorbed_players`.
-- A speaker of a composed set plays one channel, or front left and right (#717). More than two
-  channels on one speaker come with step 4 of [multi-channel-audio.md](multi-channel-audio.md).
 
 Not planned: composing a pair out of separate AirPlay speakers, natively or through the Sendspin
 bridge, which was asked for in a comment on #492. Composing stays a Sendspin feature
