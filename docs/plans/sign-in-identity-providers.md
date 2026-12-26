@@ -65,7 +65,8 @@ trust stay in the webserver core.
     identity. `/?local=1` always shows the password form. When password sign-in is off, the server
     refuses password logins for everyone except admins (break-glass).
 11. `Login.vue` is rebuilt in shadcn-vue inside the epic, with parity PRs first. The desktop app
-    gets the system browser plus a `musicassistant-desktop://` deep link.
+    gets the system browser and takes the return on a loopback listener (decided 2026-12-26 over a
+    `musicassistant-desktop://` deep link).
 12. Pre-existing bugs found during research become separate neutral maintenance PRs now, outside
     the epic.
 13. Board: a standalone epic (Ongoing, Area multi) on the board. Sub-issues are plain issues in the
@@ -910,23 +911,24 @@ The page never redirects to a URL taken from the query.
   to the Keychain.
 
 **Desktop (`music-assistant/desktop-app`, Tauri).** The launcher page navigates the webview to the
-server (`src-tauri/resources/index.html:498`); there is no deep-link plugin, only
-`tauri-plugin-single-instance` (`src-tauri/Cargo.toml:37`) whose callback only focuses the window
-(`src-tauri/src/lib.rs:1349`) (verified). desktop-app#202 (external) proposes a loopback listener
-(RFC 8252 section 7.3) instead of a custom scheme: it opens the system browser with a loopback
-`return_url` and needs no scheme registration. Decide loopback or `musicassistant-desktop://` before
-sub-issue 10 starts; either way the hand-back moves to PKCE and `auth/exchange`, not the JWT in a
-URL. Changes:
+server (`src-tauri/resources/index.html:498`). A sign-in with an identity provider or Home Assistant
+opens in the system browser and returns to a listener of the app on the loopback interface
+(RFC 8252 section 7.3, first proposed in desktop-app#202). Decided 2026-12-26 over a
+`musicassistant-desktop://` deep link: a loopback return needs no scheme registration, no hand-off
+between app instances and no server change, because the server already trusts a loopback
+`return_url` (`helpers/redirect_validation.py`). The hand-back is PKCE and `auth/exchange`, done by
+the web app, not the JWT in a URL. Changes:
 
-- `tauri-plugin-deep-link` with scheme `musicassistant-desktop`, and the single-instance plugin's
-  `deep-link` feature so a second launch hands the URL to the running instance.
-- Commands `external_login_supported() -> bool`, `open_external_login(url)` (http and https only,
-  opens the system browser through the opener plugin), `take_external_login_callback() -> Option<String>`
-  (one-shot). The page is notified with the existing `window.eval` pattern (`lib.rs:248-250`), for
-  example `window.__MA_EXTERNAL_LOGIN__ && window.__MA_EXTERNAL_LOGIN__()`.
-- The frontend uses `musicassistant-desktop://auth/callback` as `return_url` when
-  `external_login_supported()` is true, else today's in-webview flow.
-- The server allowlist gains `musicassistant-desktop://` (`redirect_validation.py:18-26`).
+- Commands in `src-tauri/src/sign_in_listener.rs`: `start_sign_in_listener()` gives the return URL
+  (`http://127.0.0.1:<port>/auth/callback`), `open_sign_in_page(url)` opens an http or https address
+  in the system browser through the opener plugin, `wait_for_sign_in_return(returnUrl)` gives the
+  `state` with a `code` or with an `error` (`null` once the listener is closed), and
+  `stop_sign_in_listener(returnUrl)` closes it. One listener is open at a time; it closes after one
+  return, after 10 minutes, when it is stopped and when another one starts.
+- On a direct connection in the desktop app the frontend asks for a listener and uses its address as
+  `return_url` with `redirect_target: "server"`. Without the commands (an older app) and over Remote
+  Access it keeps the in-webview flow.
+- Linking a sign-in from the profile stays in the webview.
 
 **Apple TV.** Unchanged in v1: password and dashboard code. Sign in on another device is a later
 sub-issue (16).
@@ -1097,7 +1099,7 @@ hand-back. Closes music-assistant/support#6601.
    password, email, identities in the edit dialog, sign-in badges in the users table.
 9. Mobile app: methods, PKCE and exchange on direct connections too, `n.` hand-back for every
    method (the remote Home Assistant part lands in 1b).
-10. Desktop app: decide loopback or custom scheme (desktop-app#202), system browser and deep link;
+10. Desktop app: the system browser with a loopback listener (desktop-app#202 proposed it);
     frontend bridge.
 11. Python client: additive helpers and models bump.
 12. Docs (music-assistant.io): sign-in methods, adding an IdP (per preset, including
@@ -1260,6 +1262,6 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
 - End to end: Pocket ID or Authentik in Docker against a scratch MA instance on the direct LAN
   address, on a configured external URL and on the remote app through the portal callback; Home
   Assistant login through the remote app (web and mobile, Android and iOS); a passkey on the remote app; Apple and Google through the
-  relay's staging; the mobile app through the `n.` hand-back; the desktop deep link on macOS,
+  relay's staging; the mobile app through the `n.` hand-back; the desktop loopback return on macOS,
   Windows and Linux.
 - Frontend: the vitest suites of section 5; screenshots in every UI PR.
