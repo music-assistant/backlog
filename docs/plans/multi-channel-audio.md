@@ -9,8 +9,8 @@ Built, on server `dev` and frontend `main`: the core (step 1, #563), the upmix o
 (step 2, #564), Sendspin sessions and combined sets from 3.0 to 7.1 (step 4, #566), the Music
 Assistant side of 5.1 and 7.1 on one Sendspin player (step 5, #567), DSP per speaker (step 6,
 #568) and a speaker that plays more than one channel (#717). What a user can play today: a set of
-Sendspin speakers from 3.0 to 7.1. The choice 5.1 or 7.1 on a single player waits for a client
-that offers it.
+Sendspin speakers from 3.0 to 7.1. The choice 5.1 or 7.1 on a single player waits for a provider
+or a Sendspin client that lists six or eight channels.
 
 Not built: other providers (step 3, #565) and the Sendspin clients (#712, #713, #716). What is
 still open is listed under [Still open](#still-open). The research on Atmos from Tidal (#569) is
@@ -634,8 +634,8 @@ encodes, so the question of this section stays open.
   their own again after the set was taken apart (music-assistant/server#9410).
 - Not checked on real devices: 5.1 and 7.1 music (the recordings used stereo tones), the bass on the
   subwoofer channel of a set, and any client that takes more than two channels.
-- Step 3: a real MPD on an HDMI output, tested by the maintainer on his own equipment.
-- Step 5: the Local Audio app on a device with a 6-channel output.
+- Still to verify once they are built: step 3 on a real MPD on an HDMI output, by the maintainer
+  on his own equipment, and step 5 with the Local Audio app on a device with a 6-channel output.
 
 ## Still open
 
