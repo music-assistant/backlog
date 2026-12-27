@@ -1,0 +1,65 @@
+---
+name: Redirect Issues
+
+# The issues in this repository are the cards of the project board and
+# are created by the maintainers. Close what anyone else opens here and
+# point them at the right place, rather than leaving a request waiting
+# in a repo nobody triages.
+
+# yamllint disable-line rule:truthy
+on:
+  issues:
+    types:
+      - opened
+
+permissions:
+  issues: write
+
+jobs:
+  redirect:
+    name: Redirect to support repository
+    runs-on: ubuntu-latest
+    # An issue transferred in arrives as a fresh "opened" still carrying
+    # its original author, so the actor check leaves those alone.
+    if: >-
+      github.event.issue.user.type != 'Bot' &&
+      github.event.sender.login == github.event.issue.user.login
+    steps:
+      - name: 👋 Comment and close
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+
+            // The author association of the event reads as an outsider
+            // for a maintainer with a private org membership, so look up
+            // the role on this repository instead.
+            const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+              owner, repo, username: issue.user.login,
+            });
+            if (['admin', 'maintain', 'write', 'triage'].includes(data.role_name)) {
+              return;
+            }
+
+            // Single newlines render as line breaks in a GitHub comment,
+            // so keep each paragraph on one line.
+            const body = [
+              'Thanks for taking the time to write this up!',
+              '',
+              'The issues in this repository are the cards of our [project board](https://github.com/orgs/music-assistant/projects/2) and are created by the maintainers, so a request opened here never reaches the people who triage them.',
+              '',
+              '- Feature requests and ideas: https://github.com/music-assistant/support/discussions/categories/feature-requests-and-ideas',
+              '- Bug reports: https://github.com/music-assistant/support/issues/new/choose',
+              '- Questions and how-to: https://github.com/music-assistant/support/discussions/categories/q-a',
+              '- Chat with the community: https://discord.gg/kaVm8hGpne',
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner, repo, issue_number: issue.number, body,
+            });
+            await github.rest.issues.update({
+              owner, repo, issue_number: issue.number,
+              state: 'closed',
+              state_reason: 'not_planned',
+            });
