@@ -986,60 +986,99 @@ Google OAuth brand verification with a privacy policy and only the basic scopes.
 
 ### 9. Native passkeys (first follow-up)
 
-Dependency `webauthn` (py_webauthn 3.0.1, BSD-3, synchronous and CPU-light; dependencies pyasn1,
-cbor2, cryptography, pyOpenSSL; from the PyPI metadata of 3.0.1; not a server dependency today). Schema
-`auth.db` v7 adds:
+Dependency `fido2` (python-fido2 of Yubico, 2.3.0; it needs only `cryptography`, which the server
+already has). It makes the options for the browser and verifies the answer. The table is created at
+start-up with `CREATE TABLE IF NOT EXISTS`, so `auth.db` keeps its schema version:
 
 ```sql
 CREATE TABLE IF NOT EXISTS webauthn_credentials (
     credential_id TEXT PRIMARY KEY,      -- base64url
     user_id TEXT NOT NULL,
     rp_id TEXT NOT NULL,
-    public_key BLOB NOT NULL,
+    public_key BLOB NOT NULL,            -- AttestedCredentialData of fido2
     sign_count INTEGER NOT NULL DEFAULT 0,
     transports json NOT NULL DEFAULT '[]',
-    aaguid TEXT,
-    name TEXT,
-    backup_eligible INTEGER NOT NULL DEFAULT 0,
-    backup_state INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_used_at TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(user_id);
+CREATE INDEX IF NOT EXISTS idx_webauthn_credentials_user ON webauthn_credentials(user_id);
 ```
 
-Added to the delete and prune lists. Same migration rule as v6.
+Added to the delete and prune lists of a user.
 
-RP ID rules: accepted RP IDs are the hostname of `external_url` when it is a domain (not an IP) and
-`app.music-assistant.io` for the remote app. The RP ID is chosen from the transport (REMOTE: the app
-domain; DIRECT: the external domain when the request origin's host equals it) and stored per
-credential; the expected origin is the matching `https://` origin. No usable RP ID: the method is
-unavailable with `passkey_requires_public_url`. On the remote app every remote user shares that RP
-ID, so a passkey there is the user's explicit choice per account, and `user.name` is
-`<username> @ <server name>` so the authenticator lists them apart.
+**Where a passkey works.** A passkey belongs to one host name (its RP ID) and a browser offers it
+only on a page of that host. The transport of the connection decides which one it is; the host a
+client says it used plays no part:
 
-Commands (challenges in the pending store, 300 s, single use):
+| Connection | RP ID | Accepted origin |
+|---|---|---|
+| Direct | the host of `external_url`, when that is `https` on a domain name (not an IP) | the origin of `external_url`, with its port |
+| Remote Access | `app.music-assistant.io` | `https://app.music-assistant.io` |
+| Ingress | none | - |
+
+The RP ID is stored per credential. Without one a passkey can not be added
+(`passkey_requires_public_url`). `auth/signin_methods` returns the RP ID of the connection as
+`passkey_rp_id`, so a client knows whether passkeys work on the page it shows. On the remote app
+every server shares the RP ID, so the account name in a passkey is `<username> @ <server name>`.
+
+Commands (challenges in memory, 300 s, single use, at most 100 open per kind):
 
 ```text
-auth/passkey/register/options(name: str | None = None)  -> {"challenge_id": str, "options": dict}   # authenticated
-auth/passkey/register/verify(challenge_id: str, credential: dict) -> PasskeyInfo        # authenticated
-auth/passkey/login/options() -> {"challenge_id": str, "options": dict}                  # unauthenticated, discoverable, userVerification=required
+auth/passkey/register/options() -> {"challenge_id": str, "options": dict}                  # authenticated
+auth/passkey/register/verify(challenge_id: str, credential: dict, name: str | None = None) -> PasskeyInfo
+auth/passkey/login/options() -> {"challenge_id": str, "options": dict}                     # unauthenticated, no user named
 auth/passkey/login/verify(challenge_id: str, credential: dict, device_name: str | None = None)
-    -> {"success": true, "access_token": str, "user": {...}}
+    -> the result of auth/login, or {"success": false, "error": str, "translation_key": str}
 auth/passkey/list(user_id: str | None = None) -> list[PasskeyInfo]
 auth/passkey/rename(credential_id: str, name: str) -> None
 auth/passkey/delete(credential_id: str, user_id: str | None = None) -> None
 ```
 
-Login verify checks the sign counter (a regression is logged, not fatal for synced passkeys with
-counter 0), the user is enabled, and the rate limiter. Passkeys count as a way in for the
-last-method guard and as an admin identity for the policy guard.
+A passkey has to verify the user (fingerprint, face or PIN) and be stored on the authenticator, so
+it signs in without a username. Attestation is not asked for. A sign-in checks the challenge, the
+RP ID, the origin, the signature, the user handle and the signature counter (a passkey without a
+counter keeps returning 0, which is accepted), and that the user is enabled. Every other refusal
+gets one error (`passkey_sign_in_failed`); failed sign-ins are throttled per connection.
 
-Frontend: "Sign in with a passkey" only when `window.isSecureContext`, `PublicKeyCredential`
-exists and the hostname matches an accepted RP ID; conditional UI (autofill) where supported; a
-`PasskeySettings.vue` profile card with add, rename and delete. In the mobile app the ceremony runs
-in the system browser session against the server origin; native passkeys need `webcredentials:`
-associated domains and come later.
+**The challenge over Remote Access.** All servers share the origin of the remote app, so there the
+challenge carries the server it is for: the client lets the browser sign
+`SHA-256(challenge bytes + Remote ID)`, with the Remote ID it connected to as 26 ASCII characters,
+and the server expects that value. On a direct connection, and when adding a passkey, the challenge
+is used as it is.
+
+**Accounts and policy.** `passkey` is an entry in `User.login_methods`. A passkey counts as a way in
+for the last-method guard and, when an administrator has a usable one, for the guard on switching
+password sign-in off. Guests and service accounts can not add a passkey; a role change keeps the
+ones a user has, like its linked identities. `builtin`, `password` and `passkey` are reserved ids
+that no auth provider instance can take. An added or removed passkey sends
+`AUTH_SIGNIN_METHODS_UPDATED`.
+
+**On the login page.** `auth/signin_methods` lists the method `passkey` first when an enabled user
+has a passkey for the RP ID of the connection. It never opens by itself and `auth/providers` does
+not list it. A client reaches it in one of three ways:
+
+1. *On the address of the passkey* (the web UI on the External URL, the remote app in a browser):
+   the page runs the two login commands itself.
+2. *On another address of the same server* (a browser on the local address, the desktop app, the
+   mobile app on a direct connection): the method has `requires_redirect: true` on a direct
+   connection and runs through the redirect flow of section 2 with `provider_id="passkey"`. A page
+   of the server on the External URL takes the place of the identity provider: it asks for the
+   passkey and returns with a one-time code, under the same return-address rules and consent
+   question. Clients that already show a button for every redirect method need no change.
+3. *The mobile app over Remote Access*, where no page of the server can be opened: native passkeys
+   for `app.music-assistant.io`. That needs `webcredentials:app.music-assistant.io` in the iOS
+   entitlements, the `apple-app-site-association` and `assetlinks.json` files on the remote app's
+   address, native code on both platforms, and the server accepting the origin Android sends for
+   the app.
+
+**Frontend.** A `PasskeySettings.vue` card on the Security page of the profile (add, rename,
+remove; where none can be added it names the address to open). "Sign in with a passkey" on the
+login page: inline when the page is on `passkey_rp_id` and the connected server is the server of
+that page (or the remote app), else through the redirect when the method says so. The page converts
+the binary values itself (base64url), since the browser's `toJSON` and `parse...FromJSON` helpers
+are missing on older iPhones and fail on the credential of a password manager extension. In a
+companion app and in a frame the card points to the browser. Conditional UI (autofill) follows.
 
 ### 10. Later sub-issues (specified, not built)
 
@@ -1105,8 +1144,8 @@ hand-back. Closes music-assistant/support#6601.
 12. Docs (music-assistant.io): sign-in methods, adding an IdP (per preset, including
     `email_verified` behaviour and the redirect URIs), the remote app, the policy and the escape
     hatch.
-13. Passkeys: server ceremonies and credential table, frontend sign-in button and profile card,
-    docs.
+13. Passkeys: server ceremonies and credential table, the sign-in page on the External URL,
+    frontend sign-in button and profile card, native passkeys in the mobile app, docs.
 14. OHF sign-in relay (infra, new repo, secrets, Google brand verification) and the `apple` and
     `google` auth providers in the server, docs.
 15. IdP session re-validation.
@@ -1208,7 +1247,8 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
 - **Shared remote origin.** Every remote user shares `app.music-assistant.io`. The callback page
   must never redirect to a URL from the query, must validate state and code shapes, and must not
   load third-party script. Remote passkeys share one RP ID; a credential only verifies at the server
-  that stored its public key, and the user name carries the server name.
+  that stored its public key, the challenge carries the Remote ID of the server, and the user name
+  carries the server name.
 - **Hairpin NAT and registered URIs.** The base URL as callback for a LAN client covers an
   unreachable `external_url` on the LAN, but every callback URL a household uses must be registered
   at its IdP. The setup flow lists them: the base URL, the External URL and, for a public issuer,
@@ -1254,7 +1294,7 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
   `hass_auth` following `hass` load and unload; the legacy path byte-identical to today; code path
   failures; remote completion; rate limiting), next to the existing `test_auth_callback.py` and
   `test_ingress_auth.py`. Migration from a v5 fixture run twice. The linking matrix against a fake
-  auth provider. Policy guard and fail-open. Passkey ceremonies with py_webauthn test vectors.
+  auth provider. Policy guard and fail-open. Passkey ceremonies with a software authenticator.
   `tests/providers/oidc/` with a fake IdP on a pytest-aiohttp test server: every ID token negative
   case of section 4, `kid` rotation, RFC 9207, userinfo, the three client auth methods, unload
   dropping pending logins. The relay client against a fake relay. Full suite
