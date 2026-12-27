@@ -125,8 +125,8 @@ MCP spec (revision 2026-07-28):
    could not carry a token.
 8. OAuth sign-in (backlog#383) is for a server with an https External URL. Clients identify with a
    client ID metadata document; dynamic client registration is the fallback.
-9. No hosted relay for cloud assistants. They reach Music Assistant through Home Assistant's MCP
-   server, or on the server's own https address.
+9. No hosted relay for cloud assistants now. They reach Music Assistant through Home Assistant's
+   MCP server, or on the server's own https address behind a reverse proxy.
 10. The community plugin is named "MCP Server (Community)" with a description that says it is the
     extended server with its own options.
 
@@ -226,7 +226,8 @@ Done: the add-on change (backlog#380), the builtin plugin with its tools and dis
 
 Later, not planned now: the 2026-07-28 protocol revision next to the current one, once a client
 needs it; an MCP server card once assistants read it; the same token protection for ESPHome's
-Device Builder (backlog#389, with the ESPHome team).
+Device Builder (backlog#389, with the ESPHome team); a hosted relay over the Remote Access
+connection, the only way a cloud assistant could reach a server without an https address.
 
 ## Risks and open points
 
