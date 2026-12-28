@@ -53,8 +53,8 @@ trust stay in the webserver core.
    equals the email an admin set on the account, or by explicit linking from the signed-in profile.
    Never by username. Home Assistant keeps its current behaviour.
 7. Provisioning: a per-IdP "create accounts for new users" switch, default off; default role
-   `user`; group or role claim mapping applied at creation only. Home Assistant keeps
-   `auth_allow_self_registration`.
+   `user`; group or role claim mapping applied at creation only. Home Assistant has the same
+   switch on its own sign-in method (**Create users**, default on).
 8. Creating an account without a password requires an email in v1. Invite links (no email needed)
    are a later sub-issue.
 9. Revocation in v1: MA session lifetimes apply; an account disabled at the IdP is refused at its
@@ -316,7 +316,7 @@ the load state set by `mass.py` (`models/provider.py:59`), so the base class use
 | domain | manifest | config |
 |---|---|---|
 | `oidc` | `multi_instance: true`, `builtin: false`, `self_service: false` | setup flow (section 4) |
-| `hass_auth` | see below | none (reads `auth_allow_self_registration`) |
+| `hass_auth` | see below | `create_users` (default on) |
 | `apple` | `multi_instance: false`, `self_service: false` | none; added from the dialog (section 8) |
 | `google` | `multi_instance: false`, `self_service: false` | none; added from the dialog (section 8) |
 
@@ -353,8 +353,10 @@ Assistant button; password sign-in remains.
 The sign-in method id of `hass_auth` stays `homeassistant`, the id the frontend, `login.html` and the
 mobile app use today (`Login.vue:608`, `login.html:137`, `AuthenticationPanel.kt:110`). Its
 identities stay in `user_auth_providers` with `AuthProviderType.HOME_ASSISTANT`, which ingress also
-writes. `auth_allow_self_registration` stays a webserver config entry
-(`controller.py:640-645`); `hass_auth` reads it. No migration.
+writes. Whether a first sign-in creates a user is the `create_users` option of `hass_auth`
+(default on), shown as **Create users** on the sign-in method. The web server has no setting for
+it; a config migration moves a stored off of its former `auth_allow_self_registration` entry to
+`hass_auth` once and drops the old key.
 
 ### 2. Sign-in flow foundation (server)
 
@@ -625,7 +627,7 @@ pre-claim an address that would later auto-link an IdP identity.
 Profiles are never rewritten on later logins; only the identity snapshot is. `hass_auth` overrides
 `resolve_user` and keeps today's behaviour (link by HA user id, then by username, then
 self-registration with the HA admin role mapping, profile refresh from HA): it calls
-`get_or_create_ha_user(..., allow_create=<auth_allow_self_registration>)` and refuses a disabled
+`get_or_create_ha_user(..., allow_create=<create_users>)` and refuses a disabled
 user with `login_account_disabled` ("User account is disabled", as the Home Assistant login answers
 today) and fails with `login_no_account` when it returns no user.
 
