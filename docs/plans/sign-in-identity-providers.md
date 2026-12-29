@@ -22,8 +22,9 @@ an admin policy that can switch password sign-in off once an admin has a linked 
 
 The first follow-ups after the MVP are fully specified here: passkeys in MA's own sign-in, and
 Sign in with Apple and Google through a small sign-in relay run by the Open Home Foundation (OHF).
-Later items (session re-validation at the IdP, sign in on another device for Apple TV, invite
-links, the future identity provider on the home operating system) are specified but not built.
+Sign in on another device, which the Apple TV app uses, is described as built in section 10.
+Later items (session re-validation at the IdP, invite links, the future identity provider on the
+home operating system) are specified but not built.
 
 The builtin password sign-in, join codes and guest access, and the Home Assistant ingress header
 trust stay in the webserver core.
@@ -840,7 +841,7 @@ shows email and identities. The users table shows email and sign-in badges from 
 labels per type today), plus `src/components/auth/AccountSignInRow.vue` (the "Music Assistant
 account" row: password, later passkeys) and `src/components/auth/SignInPolicyCard.vue` (password
 switch with the guard reason, auto-launch select, the `/?local=1` escape-hatch URL, and a warning
-that the Apple TV app and older companion apps need a password). A section in
+that older companion apps need a password). A section in
 `src/helpers/settings_sections.ts` with scope `config.providers.write`; the policy card is read-only
 without `users.manage`. Auth providers are excluded from the plugin section and from the add
 dialog of other types.
@@ -932,8 +933,8 @@ the web app, not the JWT in a URL. Changes:
   Access it keeps the in-webview flow.
 - Linking a sign-in from the profile stays in the webview.
 
-**Apple TV.** Unchanged in v1: password and dashboard code. Sign in on another device is a later
-sub-issue (16).
+**Apple TV.** The app signs in with a QR code and a short code that a user approves on another
+device (section 10), and keeps the username and password form as the second option.
 
 **Python client (`music-assistant/client`, at `952389e`).** Additive only: `generate_pkce_pair()`,
 `exchange_code(state, code, code_verifier, device_name)`, `get_sign_in_methods()`,
@@ -1082,7 +1083,49 @@ the binary values itself (base64url), since the browser's `toJSON` and `parse...
 are missing on older iPhones and fail on the credential of a password manager extension. In a
 companion app and in a frame the card points to the browser. Conditional UI (autofill) follows.
 
-### 10. Later sub-issues (specified, not built)
+### 10. Sign in on another device
+
+A device on which typing is hard, such as a TV, signs in by showing a QR code and a short code. A
+user who is signed in already approves it in the web app, and the device is signed in as that user.
+The flow has the shape of the OAuth device authorization grant (RFC 8628), with MA as the server
+that hands out the codes for its own clients. Models `DeviceSignIn` and `DeviceSignInRequest`.
+
+**Commands.**
+
+- `auth/device/start` (not signed in; `device_name`, 1 to 64 characters) returns `device_code`,
+  `user_code` (8 characters), `verification_url` (the web app with `?user_code=`), `expires_in`
+  (600) and `interval` (2).
+- `auth/device/poll` (not signed in; `device_code`) returns the status: `pending`, `approved` (with
+  the answer of `auth/login`), `denied` or `expired`. Every status but `pending` is given once.
+- `auth/device/get`, `auth/device/approve` and `auth/device/deny` (signed in; `user_code` in any
+  case, with or without spaces and dashes). `get` returns the code and the name of the device.
+  Guests and service accounts are refused, by the same rule as for passkeys and identities.
+
+**Rules.**
+
+- A sign-in is kept in memory only, for 10 minutes, and at most 100 are open at once. Nothing is
+  written to the database before a device collects an approval.
+- A user decides once; from then on the code works for nobody.
+- The token of the device is a session token like that of any other sign-in. It is created when the
+  device collects the outcome and carries the name of the device.
+- Wrong user codes get one error and are throttled per user.
+- The sign-in policy does not limit it: the user who approves is signed in already, so it works with
+  password sign-in switched off.
+- The link in the QR code uses the address of a guest join link: the External URL, else the remote
+  portal with the Remote ID while Remote Access is on, else the internal URL.
+- The commands come with a new API schema version, which the apps gate on.
+
+**Web app.** The link opens the question once the user is signed in, whichever sign-in method they
+use on the way. The card **Sign in a device** under Profile > Security takes a typed code. The
+dialog names the device, the code and the account, with **Allow** and **Deny**.
+
+**Apple TV app.** On a server with that schema version the sign-in step shows the QR code and the
+code, and polls. **Use Password** opens the form, and an older server gets the form right away. The
+app turns the session into a long-lived token of its own, as it does after a password sign-in.
+
+**Later.** Approving in the mobile app itself, and the same sign-in for other apps.
+
+### 11. Later sub-issues (specified, not built)
 
 **IdP session re-validation (15).** Per-provider option `revalidate_sessions`; requests
 `offline_access`; the refresh token is Fernet-encrypted into `user_identities.refresh_token`;
@@ -1090,11 +1133,6 @@ companion app and in a frame the card points to the browser. Conditional UI (aut
 (`_refresh_token_expiration`, `auth.py:2522`) the server refreshes at the IdP; `invalid_grant`
 revokes that identity's tokens; transport errors fail open for 7 days. Back-channel logout
 afterwards.
-
-**Sign in on another device (16).** MA acts as an RFC 8628-style device authorization server for
-its own clients: `auth/device/start` (device code, 8-character user code, `verification_uri` and
-`verification_uri_complete` for a QR code), `auth/device/poll`, `auth/device/approve`,
-`auth/device/deny`; web route `#/device`. The Apple TV app shows the QR code.
 
 **Invite links (17).** A one-time link or code valid 7 days that pre-binds a password-less account
 to the first identity signing in with it. Removes the email requirement of decision 8.
@@ -1106,8 +1144,8 @@ third-party apps such as Immich. Nothing in this epic blocks it.
 
 ## Phasing
 
-MVP: sub-issues 1 to 12, plus phase 1b. First follow-ups right after the MVP: 13 and 14. Later: 15
-to 17.
+MVP: sub-issues 1 to 12, plus phase 1b. First follow-ups right after the MVP: 13, 14 and 16.
+Later: 15 and 17.
 
 1. Models: `ProviderType.AUTH`, the auth dataclasses, `User.email`, `has_password`,
    `login_methods`, `AuthProviderType` additions with `_missing_` to UNKNOWN,
@@ -1151,7 +1189,8 @@ hand-back. Closes music-assistant/support#6601.
 14. OHF sign-in relay (infra, new repo, secrets, Google brand verification) and the `apple` and
     `google` auth providers in the server, docs.
 15. IdP session re-validation.
-16. Sign in on another device (Apple TV).
+16. Sign in on another device: models, the server commands, the web app dialog and profile card,
+    the Apple TV sign-in step, docs.
 17. Invite links.
 
 A separate research issue outside the epic looks at one provider carrying several types, steered by
@@ -1263,9 +1302,9 @@ Device tests: the iOS standalone PWA and the Android Custom Tabs hand-off to the
   sign-in-methods event, but unauthenticated connections receive no events
   (`websocket_client.py:173-177`). The login page re-fetches on focus and once after 5 s instead;
   the event serves the settings page.
-- **Password switched off.** The Apple TV app and older companion apps only know passwords;
-  non-admin users on them lose access. The policy card says so; admins keep break-glass and
-  `/?local=1` always shows the form.
+- **Password switched off.** Older companion apps only know passwords; non-admin users on them
+  lose access. The policy card says so; admins keep break-glass and `/?local=1` always shows the
+  form. The Apple TV app signs in with a code (section 10).
 - **Legacy JWT-in-URL path.** Kept for clients without a challenge (external clients, old mobile
   apps, `login.html` with a return URL). Measured through the debug log before a deprecation.
 - **Home Assistant link by username** stays (decision 6) for `hass_auth` only. A Home Assistant user
