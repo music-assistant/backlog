@@ -14,7 +14,7 @@ choice of the copy that fits the player (#790) and a mark for Dolby Atmos files.
 What a user can play today:
 - 5.1 on a Sonos soundbar that takes Dolby Digital Plus;
 - 3.0 to 7.1 on a set of Sendspin speakers;
-- 5.1 and 7.1 on a computer with the Python command line player of Sendspin, a pre-release.
+- 5.1 and 7.1 on a computer with the Python command line player of Sendspin.
 
 Not built: the C++ Sendspin clients, which are in review (#712, #716). Other providers (step 3,
 #565) are no part of the story. What is still open is listed under
@@ -563,8 +563,7 @@ arrives in its place (music-assistant/server#9422, #713).
   order of the device: that of ALSA on Linux, and the one the device reports on macOS. Not
   supported are the HDMI outputs of boards such as a Raspberry Pi, which use another order. Built in
   Sendspin/sendspin-python-cli#376. #377 keeps the music playing when the server replaces audio it
-  sent ahead, and #378 is the channel order on macOS. It is out as pre-release `sendspin` 10.0.0b2,
-  without #378; the normal release is still to come.
+  sent ahead, and #378 is the channel order on macOS. It is out as `sendspin` 10.0.0.
 - **sendspin-cpp** takes up to eight channels and hands the audio on in stream order. Storing a
   multichannel group on the player is in review (Sendspin/sendspin-cpp#310); a speaker of a set with
   more than one output needs it to say which output plays which channel (#712).
@@ -750,12 +749,11 @@ story of its own (#791).
 
 ## Still open
 
-The open parts of #494 are #567, #570, #712, #713 and #716.
+The open parts of #494 are #567, #570, #712 and #716.
 
 - **The C++ clients.** The command line player offers 5.1 and 7.1 with a channel map, and
   sendspin-cpp stores a multichannel group (#712). The Local Audio app ships that player and puts the
   sound card on its surround profile (#716). All of it is in review; see step 5.
-- **The normal release of the Python command line player** (#713), with the channel order on macOS.
 - **The user docs** (#570): music-assistant/music-assistant.io#1529, on which copy plays, goes live
   with the next beta.
 - **A client that reports more than one speaker of its own** is left alone (step 5).
