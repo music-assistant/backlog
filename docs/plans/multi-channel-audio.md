@@ -1,38 +1,45 @@
 # Multi-channel audio: surround sources on players that can play them
 
 Status: decided with the maintainer on 2026-11-20, revised with him on 2026-12-11 and
-2026-12-22, built from 2026-12-23 to 2026-12-26. Story: #494.
+2026-12-22, built from 2026-12-23 to 2026-12-30. Story: #494.
 Owner: Marcel van der Veldt. This is the technical companion of the story on the project board,
 written so it can be fed to an agent.
 
 Built, on server `dev` and frontend `main`: the core (step 1, #563), the upmix of stereo music
 (step 2, #564), Sendspin sessions and combined sets from 3.0 to 7.1 (step 4, #566), the Music
 Assistant side of 5.1 and 7.1 on one Sendspin player (step 5, #567), DSP per speaker (step 6,
-#568) and a speaker that plays more than one channel (#717). What a user can play today: a set of
-Sendspin speakers from 3.0 to 7.1. The choice 5.1 or 7.1 on a single player waits for a provider
-or a Sendspin client that lists six or eight channels.
+#568), a speaker that plays more than one channel (#717), surround on Sonos soundbars (#785), the
+choice of the copy that fits the player (#790) and a mark for Dolby Atmos files.
 
-Not built: other providers (step 3, #565) and the Sendspin clients (#712, #713, #716). What is
-still open is listed under [Still open](#still-open). The research on Atmos from Tidal (#569) is
-done: the provider keeps asking for stereo.
+What a user can play today:
+- 5.1 on a Sonos soundbar that takes Dolby Digital Plus;
+- 3.0 to 7.1 on a set of Sendspin speakers;
+- 5.1 and 7.1 on a computer with the Python command line player of Sendspin, a pre-release.
 
-This document describes what is built, checked on server `dev` at `e3a10f63d` and frontend `main`
-at `94006a78b` (2026-12-26), with models `1.1.275` and aiosendspin `14.0.1`. The client facts
+Not built: the C++ Sendspin clients, which are in review (#712, #716). Other providers (step 3,
+#565) are no part of the story. What is still open is listed under
+[Still open](#still-open). The research on Atmos from Tidal (#569) is done: the provider asks for
+stereo, and playing those tracks in 5.1 is a story of its own (#791).
+
+This document describes what is built, checked on server `dev` at `a6eb66c80` and frontend `main`
+at `8b29a6b5d` (2026-12-30), with models `1.1.283` and aiosendspin `14.0.2`. The client facts
 under step 5 were checked on the same day, on the `main` branches of sendspin-cpp (`c54293b`),
-sendspin-cpp-cli (`715f988`), sendspin-python-cli (`09607a5`) and the community RAAT provider
-(`marcelveldt/ma-provider-raat`, `60f13d2`). "Measured" means run with FFmpeg 9.0.2 on synthetic
+sendspin-cpp-cli (`715f988`), sendspin-python-cli (`7a5b851`) and the community RAAT provider
+(`marcelveldt/ma-provider-raat`, `a3087bf`). "Measured" means run with FFmpeg 9.0.2 on synthetic
 audio with a different tone per channel. Paths are relative to `music_assistant/` in the server
 unless they name another repository. The design as built, with its levels and accepted limits, is
 documented in the server itself:
-- `controllers/streams/README.md`, section "Multi-channel Streams";
+- `controllers/streams/README.md`, sections "Multi-channel Streams" and "Stream Source Selection";
 - `providers/sendspin/README.md`, sections "Players with a 5.1 or 7.1 layout" and "Multi-channel
   players";
+- `providers/sonos/README.md`, section "5.1 on a soundbar";
 - `controllers/players/README.md`, the rules for a protocol whose device plays 5.1 or 7.1;
 - `controllers/room_correction/README.md`, for what it refuses on such an output.
 
 The page for provider authors is on the contributors site
-(music-assistant/contributors.music-assistant.io#46). The user docs are written and wait for the
-next beta (music-assistant/music-assistant.io#1481).
+(music-assistant/contributors.music-assistant.io#46). The user docs are merged into the beta docs
+(music-assistant/music-assistant.io#1481, and #1507 for Sonos). Two additions are open and wait for
+the next beta: which copy plays (#1529) and the other Sonos soundbars (#1511).
 
 Words: multi-channel is the name of the feature and the word in code, the API and the UI, next
 to a channel count, a `ChannelLayout` and a `SpeakerChannel`. Surround is shorthand, in this
@@ -73,8 +80,9 @@ layout from the channels of its speakers.
 - One stream has one channel count and channel order from its start to its end: the order of
   FLAC and WAVE (front left, front right, centre, LFE, back left, back right, then side left and
   side right for 7.1). A stream the server hands to one player keeps that layout for every item,
-  so gapless playback, crossfade and flow mode work as they do for stereo. A Sendspin session
-  converts per player and pulls each item in its own width; see step 4.
+  so gapless playback, crossfade and flow mode work as they do for stereo. Two kinds of player
+  differ: a Sendspin session converts per player and pulls each item in its own width (step 4),
+  and a Sonos soundbar gets surround items in a codec of their own (#785).
 - A source with fewer channels is placed in that layout. A source with more is folded into it,
   at the level a surround source has on a stereo player.
 - Inside the server audio travels in one of three widths: stereo, 5.1 or 7.1. `AudioFormat` has
@@ -83,16 +91,17 @@ layout from the channels of its speakers.
 - Everything on the normal path keeps working for a surround stream: buffer, seek, pacing, volume
   normalisation, crossfade, and every DSP filter that does not depend on left and right.
 
-## Decisions (2026-11-20, revised 2026-12-11, 2026-12-22 and 2026-12-26)
+## Decisions (2026-11-20, revised 2026-12-11, 2026-12-22, 2026-12-26 and 2026-12-30)
 
 1. General support for every player that can take surround: the core is general and a provider
    lists what its players take. This story concentrates on the whole core and on Sendspin
-   (revised 2026-12-22). Now that the core is in, any other provider can list surround for its
-   players by itself, community providers included. That lets the community provider of
-   music-assistant/community-catalog#46 stop reading files itself.
+   (revised 2026-12-22), with the Sonos soundbars next to it (decision 27). Now that the core is
+   in, any other provider can list surround for its players by itself, community providers
+   included. That lets the community provider of music-assistant/community-catalog#46 stop reading
+   files itself.
 2. Sources: everything that already reports its channel count. Own files, Plex, Jellyfin, Emby,
-   OpenSubsonic, URLs and live sources. Streaming services stay stereo: Tidal has an Atmos version
-   of some tracks, and its provider keeps asking for stereo (see
+   OpenSubsonic, URLs and live sources. Streaming services stay stereo in this story: Tidal has an
+   Atmos version of some tracks, and playing it in 5.1 follows later (#791, see
    [the research](#research-atmos-from-tidal-569)).
 3. Groups: each member gets what it can play, the surround player surround and the others the
    downmix. This works in a Sendspin group, where every member gets audio of its own. Any other
@@ -104,8 +113,7 @@ layout from the channels of its speakers.
    only as the default.
 6. Order of building (revised 2026-12-22): the core first (step 1), then Sendspin. RAAT follows
    Sendspin (see decision 24 for what came of it). Other players that may take surround, such as
-   MPD and DLNA (step 3) and Sonos (research), are the very last step. The steps keep their
-   numbers.
+   MPD and DLNA (step 3), are no part of the story (decision 28). The steps keep their numbers.
 7. The channel counts a player takes are part of its playable formats, not a property of their
    own. One table then says which codecs carry surround to a player, and it can later hold codecs
    a player decodes itself.
@@ -161,14 +169,32 @@ layout from the channels of its speakers.
     positions than a pair, and that stays. Take the set apart and make it again.
 26. The layout in the dialog that makes a set is one dropdown (2026-12-25), as the list grew to
     ten layouts.
+27. Surround on Sonos soundbars is part of the story (2026-12-27, #785). A soundbar takes 5.1 in
+    Dolby Digital Plus only, which is lossy, so only surround music goes out in it and stereo
+    music stays lossless.
+28. Step 3 (#565) is no part of the story (2026-12-28). MPD, DLNA and RAAT are not planned: they
+    wait for a user who asks.
+29. More than one subwoofer in a set is a feature of its own, after this story (2026-12-28). The
+    spec allows it: several speakers may play the same channel. Today `LAYOUT_CHANNELS` names each
+    channel once, and the players controller refuses a set with one channel on two speakers.
+30. The copy of a track that plays follows the channels of the player (2026-12-29, #790). It is
+    automatic, without a setting, and ranks after a source the user picked, "Prefer local" and the
+    user's own accounts, and before quality.
+31. The Atmos stream of a streaming service may be passed on undecoded (2026-12-29): by the
+    server, paced at playback speed, and never as the address of the service (#625).
+32. Dolby Atmos is a named field on the audio format and not a yes or no (2026-12-29). There is no
+    migration: a file that is in the library already gets it when it changes or is read again.
+33. The app shows the Dolby Atmos logo, unchanged and small, in the quality details and in the
+    sources of a track, and not in track lists (2026-12-29).
 
 ## What depends on what
 
 - Everything that is open builds on the core and on Sendspin, which are both on `dev`. No open
   item waits for another part of Music Assistant.
-- 5.1 or 7.1 on a single Sendspin player needs a client that offers six or eight channels:
-  sendspin-cpp-cli for real use (#712), and the Local Audio app needs that client (#716).
-- Step 3 needs, per provider, a device that takes more than two channels.
+- 5.1 or 7.1 on a device that runs the C++ player needs the change in that player
+  (Sendspin/sendspin-cpp-cli#147, #712). The Local Audio app then needs a release of it (#716).
+- After the story: the Atmos tracks of Tidal in 5.1 (#791) build on the choice of the copy (#790).
+- Step 3, for whoever picks it up, needs a device per provider that takes more than two channels.
 
 ## What FFmpeg does (measured)
 
@@ -254,9 +280,11 @@ page says. Settings per speaker came with step 6. A surround stream has no live 
 filter keeps the bass it started with until the next stream start.
 
 **Loudness and analysis.** Every analysis provider gets the stereo mix, at playback and in the
-background scan. A stereo player keeps the level it had. A surround player uses the same value and
-can come out a little louder than the target. Values the background scan stored earlier stay as
-they are (confirmed 2026-12-24).
+background scan. A stream that plays an item in 5.1 or 7.1 is turned down by the level that mix
+loses (7.66 dB for 5.1, 9.89 dB for 7.1), so surround music plays as loud as stereo music
+(music-assistant/server#9507, and #9529 for Sendspin). A loudness from tags or from a media server
+counts as that of the surround audio itself. Values the background scan stored earlier stay as they
+are (confirmed 2026-12-24).
 
 **What it leaves alone.** The pacing on the stream endpoints, the filesystem-only background
 analysis and the rule that decoded audio is never written to disk. No stored data changed: the
@@ -270,7 +298,7 @@ stream, and expect one fixed channel order from the start of a stream to its end
 **What the community provider can do now.** List six or eight channels in its playable formats and
 play the server's stream for every source, as it does for stereo. Its own file reading and its
 layout setting can go; its channel map setting stays, as the wiring of the sound card. Its author
-is still to be told (#563).
+knows this.
 
 **Verification.** A test file with a different tone per channel goes through the item route, the
 flow route and the PCM route; each tone is found on its own channel, with a stereo player as the
@@ -289,7 +317,8 @@ stored key is `stereo_sources`, with these values:
 - **Surround upmix** (`upmix`): FFmpeg's `surround` filter, which moves what left and right share
   to the centre and what is out of phase to the surrounds.
 
-Music in 5.1 or 7.1 is never changed by it.
+Music in 5.1 or 7.1 is never changed by it. A Sonos soundbar does not have it: its stereo music
+never plays in a 5.1 stream.
 
 **The same level and the same bass with every choice** (decision 20). The plan had plain copies at
 full level. Measured, those played a stereo item 3 dB (5.1) or 4.8 dB (7.1) louder than "Off", and
@@ -326,7 +355,8 @@ such a change. It is left out until someone asks.
 
 ## Step 3: other providers: RAAT, MPD and DLNA (#565)
 
-Not built.
+Not built, and no part of the story (decision 28). This section is the starting point for whoever
+picks it up.
 
 What can feed an AV receiver or a surround sound card, checked in source code and manuals:
 
@@ -336,7 +366,7 @@ What can feed an AV receiver or a surround sound card, checked in source code an
 | squeezelite | Stereo from end to end (`BYTES_PER_FRAME 8` in `squeezelite.h`); a 5.1 FLAC plays its first two channels |
 | AirPlay, also to an Apple TV | Stereo |
 | Chromecast | Google documents surround only as AC-3 or E-AC-3 passthrough, which is lossy |
-| Sonos | Stereo for everything Music Assistant sends it today; see the research on Sonos below |
+| Sonos | A soundbar takes 5.1 in Dolby Digital Plus, which is built; see the section on Sonos below |
 | A small computer on an HDMI input, with MPD | Should work now that Music Assistant can send 6-channel WAV, once the provider lists it: MPD takes up to 8 channels and puts FLAC order into the order of the sound device. No sync with other rooms |
 | The same, with a software DLNA renderer (Kodi, upmpdcli) | Expected to work, not verified |
 | A RAAT endpoint (a Roon Ready device or Roon Bridge), through the community provider | The endpoint lists the formats it takes with their channel counts; the provider keeps the stereo ones. The one device that was tried, an AV receiver, lists one and two channels only |
@@ -345,7 +375,7 @@ What can feed an AV receiver or a surround sound card, checked in source code an
 
 So this step lists six and eight channels in the playable formats of these providers. The
 choices 5.1 and 7.1 of step 1 then show up on their players, with stereo as the default. RAAT
-waits for a device that lists more than two channels; MPD and DLNA are the last step of this plan.
+also waits for a device that lists more than two channels.
 
 - **MPD** is offered WAV and MP3 (`providers/mpd/player.py`: FLAC does not work there
   for an endless stream), and its default playback quality is the compressed one. MP3
@@ -488,11 +518,11 @@ rear speakers:
   the number that is picked, the dialog says which numbers it can play, and "Create" stays off.
 - No known device takes more than two channels in a set yet. It is tested with simulated clients.
 
-## Step 5: 5.1 and 7.1 on one Sendspin player (#567)
+## Step 5: surround on one Sendspin player (sound card or HDMI, #567)
 
 For a computer with a surround sound card, or on an HDMI input of a receiver, in sync with the
-rest of the house. The side of Music Assistant is built; what is missing is a client that offers
-the formats.
+rest of the house. The side of Music Assistant is built, and the Python command line player offers
+the formats. What is missing is the C++ player, which the Local Audio app ships.
 
 **Music Assistant** (music-assistant/server#9365). A client that lists formats with six or eight
 channels gets the choices 5.1 and 7.1 in "Output channel mode". With one chosen it is streamed in
@@ -526,22 +556,31 @@ stores no group on such a speaker. Its Python client takes one to eight channels
 six-channel client and two stereo clients play one 7.1 set through the server, and each channel
 arrives in its place (music-assistant/server#9422, #713).
 
-**What the clients still need:**
+**The clients:**
+- **The Python command line player** (`Sendspin/sendspin-python-cli`, #713) offers 5.1 and 7.1
+  behind its stereo formats when its sound device takes six or eight channels
+  (`detect_supported_audio_formats`, `sendspin/audio_devices.py`). It writes the channels in the
+  order of the device: that of ALSA on Linux, and the one the device reports on macOS. Not
+  supported are the HDMI outputs of boards such as a Raspberry Pi, which use another order. Built in
+  Sendspin/sendspin-python-cli#376. #377 keeps the music playing when the server replaces audio it
+  sent ahead, and #378 is the channel order on macOS. It is out as pre-release `sendspin` 10.0.0b2,
+  without #378; the normal release is still to come.
 - **sendspin-cpp** takes up to eight channels and hands the audio on in stream order. Storing a
-  multichannel group on the player is open (Sendspin/sendspin-cpp#310); a player with more than one
-  output needs it to say which output plays which channel (#712).
-- **The command line player** (`Sendspin/sendspin-cpp-cli`) offers one channel count: two whenever
-  the device takes two (`advertised_channels`, `src/supported_formats.cpp`), so a normal sound card
-  never offers six. It has no channel map. ALSA orders 5.1 differently from FLAC, so without a map
-  the centre and LFE swap places with the surrounds (#712).
-- **The Local Audio app** (`music-assistant/local-audio-addon`) ships that client, has no option for
-  the format and plays through the audio server of Home Assistant, where a sound card sits on its
-  stereo profile (#716).
-- **The Python command line player** (`Sendspin/sendspin-python-cli`) offers one and two channels
-  only (`sendspin/audio_devices.py`, #713).
+  multichannel group on the player is in review (Sendspin/sendspin-cpp#310); a speaker of a set with
+  more than one output needs it to say which output plays which channel (#712).
+- **The C++ command line player** (`Sendspin/sendspin-cpp-cli`) offers one channel count: two
+  whenever the device takes two (`advertised_channels`, `src/supported_formats.cpp`). Two drafts are
+  in review (#712). Sendspin/sendspin-cpp-cli#147 offers 5.1 and 7.1 on ALSA, PulseAudio and
+  PipeWire when the output has the channels, and puts each one in its place: ALSA orders 5.1
+  differently from FLAC. #148 adds `--channel-map`, to name the speaker on each output by hand.
+  Both are measured on virtual outputs only.
+- **The Local Audio app** (`music-assistant/local-audio-addon`, #716) ships that player and plays
+  through the audio server of Home Assistant, where a sound card sits on its stereo profile. The
+  draft music-assistant/local-audio-addon#75 adds the option `output_card_profile`, which puts the
+  card on a 5.1 or 7.1 profile. It needs a release of the player with Sendspin/sendspin-cpp-cli#147.
 
-**Until then**, a device that presents one Sendspin client per output of its sound card, with
-those clients combined into a set of step 4, plays 5.1 or 7.1 without any of the above.
+**Without such a client**, a device that presents one Sendspin client per output of its sound card,
+with those clients combined into a set of step 4, plays 5.1 or 7.1 too.
 
 ## Step 6: DSP per speaker (#568)
 
@@ -574,53 +613,115 @@ frontend shows the reason (music-assistant/frontend#3770), with a text of its ow
 can not be put back on stereo (music-assistant/frontend#3789). A stored correction is kept and plays
 again once the output is stereo.
 
+## The copy that fits the player (#790)
+
+Built in music-assistant/server#9557 and #9558. `controllers/streams/README.md`, section "Stream
+Source Selection", has the full rules.
+
+A library track can have a stereo and a surround copy, such as two files of one album. A player that
+plays more than two channels gets the surround copy, and any other player the stereo copy, also when
+the surround one has the better quality. This is automatic and has no setting.
+
+- **The order** (`rank_stream_sources()`, `controllers/streams/stream_sources.py`): the copy the
+  item is pinned to, a local source with "Prefer local", the user's own accounts, a copy whose
+  channels fit, then quality. So a lossy 5.1 copy plays before a lossless stereo one on a 5.1
+  player. A copy whose channel count its provider does not report counts as stereo.
+- **What the player plays** is the most channels a track can get on it
+  (`StreamsAudio.queue_channel_count()`), so the setting "Output channel mode" and the layout of a
+  set decide. A group that plays in stereo gets the stereo copy.
+- **A sync group that is not playing** is judged by what it plays once it has formed: the width of
+  the member that would lead, with the others in its group (`SyncGroupPlayer.pull_channel_count()`).
+  So its first track is chosen like the ones after it.
+- **An album** plays from one source, chosen when it is queued. The sources rank in a similar
+  way: a local one with "Prefer local", the user's own accounts, a source that lists every track,
+  the largest share of copies that fit, then quality. When that source has a track more than once,
+  such as a stereo and a 5.1 folder, the copy that ranks first plays (`_best_served_copy()`,
+  `controllers/player_queues/media_resolver.py`).
+- **The upgrade to a better source** never replaces a copy that fits by one that does not.
+
+Accepted limits:
+- An album that plays "Only tracks in your library" takes the copy with the lowest id of the source.
+- Two editions of an album on one streaming service are compared only for a track that is in the
+  library with both.
+- An item that can not go out in the surround codec of a Sonos soundbar, such as one on repeat with
+  a crossfade, plays the stereo mix of its 5.1 copy.
+
+## Surround on Sonos soundbars (#785)
+
+Built in music-assistant/server#9497 (the core), #9498 (the Beam (Gen 2)) and #9538 (the Arc, Arc
+SL, Arc Ultra and Beam Ultra). `providers/sonos/README.md`, section "5.1 on a soundbar", has the
+details.
+
+- **One codec.** A soundbar plays 5.1 as Dolby Digital Plus (`eac3`) over HLS. Of 5.1 FLAC over HLS
+  it plays front left and right only, ALAC stays silent, and 5.1 FLAC and WAV files are refused. So
+  its playable formats list six channels for that codec and for no other.
+- **A layout in another codec** (`ItemDelivery.multi_channel_codec()`). With "Output channel mode"
+  on 5.1, an item with more than two channels goes out in that codec, at 1024 kbit/s and so not
+  lossless. Everything else keeps the codec of the playback quality: stereo music stays FLAC, and
+  the soundbar spreads it over its speakers itself. Volume normalisation and DSP work on both.
+- **Stereo** is what a group, a continuous stream, a radio station, a live source and an
+  announcement get.
+- **The setting** has a help text of its own for such a player (music-assistant/server#9565), next
+  to the one for a stereo player and the one for a player with "Stereo upmix".
+- **Two surround items** do not follow each other fully gapless: the codec has a fixed frame length,
+  which leaves up to 32 ms between them.
+
+On a Beam (Gen 2) with two surround speakers each channel plays from its own speaker. The Arc,
+Arc SL, Arc Ultra and Beam Ultra are not tested: they are the models Sonos names Dolby Digital Plus
+for, and a user played that format on an Arc Ultra (music-assistant/server#8306).
+
+These soundbars also decode Atmos. Passing a local Atmos file on undecoded is a story of its own
+(#625), and its first part is built (music-assistant/server#9544, #9545 and #9549). The author of the
+earlier draft music-assistant/server#8306 calls that draft superseded.
+
+## Dolby Atmos files are recognised and shown
+
+Built in music-assistant/models#558, music-assistant/server#9595 and
+music-assistant/frontend#3876. It marks the format and changes nothing about how a file plays:
+decoded, an Atmos file in Dolby Digital Plus plays as its 5.1 mix. Playing Atmos as Atmos is #625.
+
+- **The field** is `AudioFormat.spatial_format`, a `SpatialFormat` (`dolby_atmos`) or empty. It plays
+  no part in the comparison of two formats. `API_SCHEMA_VERSION` is 148 with it.
+- **Local files** get it from the profile FFmpeg reports (`spatial_format_from_profile()`,
+  `helpers/ffmpeg.py`), for Dolby Digital Plus and Dolby TrueHD. A stream that is passed through
+  has it on its output too. There is no migration (decision 32).
+- **The app** shows the Dolby Atmos logo in the quality details and in the sources of a track, and
+  only its symbol where there is little room.
+
+Checked with a real Atmos file in Dolby Digital Plus on a test server, not on a real soundbar. Dolby
+TrueHD is covered by a unit test only.
+
 ## Research: Atmos from Tidal (#569)
 
-Done. The outcome: the provider keeps asking for stereo.
+Done. The outcome: the provider keeps asking for stereo, and playing the Atmos tracks in 5.1 is a
+story of its own (#791).
 
 - Tidal delivers Atmos as Dolby Digital Plus with object data (`EAC3_JOC`): a lossy 5.1 mix plus
   data from which an Atmos decoder rebuilds the objects. FFmpeg decodes the 5.1 mix only, so
-  decoding it ourselves gives lossy 5.1 without height channels.
-- Tidal ties the formats a client gets to that client, and the client presets that name Atmos are
-  for Tidal Connect devices. Whether Music Assistant's client may receive the Atmos format, and
-  whether that stream is protected, is not known from public sources. Without that it does not fit
-  the usage policy, so the Tidal provider keeps asking for stereo (`_fetch_playback_info` in
-  `providers/tidal/streaming.py` sends `immersiveaudio: false`).
-- Handing the stream over undecoded to a device that decodes Atmos would also need a paced relay
-  through the server, tied to one playback session. The passthrough of #625 is for local files
-  only.
-- It is looked at again only when Tidal states that Music Assistant's client may receive that
-  format. It is never found out by trying other clients or device identities.
-
-## Research: surround on Sonos
-
-Since 2026-12-25 this is researched apart from this story, on its own. What was known before that:
-
-Sonos documents mono and stereo for the files it plays, and Music Assistant offers it WAV, FLAC
-and MP3 (`providers/sonos/player.py`). Its home theater speakers (Arc, Beam) do play
-surround as Dolby Digital Plus, which is how a streaming service delivers Atmos to them. FFmpeg
-has an encoder for 5.1 in that codec (`eac3`, lossy, present in FFmpeg 9.0.2 on the test
-machine). Whether a Sonos speaker takes such a stream from Music Assistant is not known: it needs
-a test on an Arc or a Beam. In the playable formats it would be an entry in that codec with six
-channels. A finding for the maintainer, not a build step.
-
-The open draft music-assistant/server#8306 hands local E-AC-3 files to Sonos home theater
-speakers without decoding them, as an option, and its author reports it playing on an Arc Ultra.
-That is the hand-over without decoding named under "Kept open", not a stream Music Assistant
-encodes, so the question of this section stays open.
+  decoding it ourselves gives lossy 5.1 (768 kbps) without height channels.
+- Checked on 2026-12-29 with Music Assistant's own client: one track answers stereo (FLAC) or Atmos
+  (E-AC-3) by one parameter of the playback request, the Atmos stream comes without protection, and
+  FFmpeg decodes its 5.1 mix without errors.
+- So the provider has to know what the player plays before it asks. Until #791 is built it asks for
+  stereo (`_fetch_playback_info` in `providers/tidal/streaming.py` sends `immersiveaudio: false`).
+- Handing the stream over undecoded to a device that decodes Atmos is allowed through the server
+  only, paced at playback speed and never as Tidal's own address (decision 31). The passthrough that
+  is built (#625) takes local files only.
+- What Tidal gives a client is never found out by trying other clients or device identities.
 
 ## Kept open
 
-- Three widths (stereo, 5.1, 7.1) cover every layout of `ChannelLayout`. Height channels do not
-  fit in eight channels; they would need a layout on `AudioFormat`, which nothing here rules out.
+- Three widths (stereo, 5.1, 7.1) cover every layout of `ChannelLayout`. Height channels
+  are not among them: 5.1.2 has eight channels as 7.1 has, and wider layouts have more. They would
+  need a layout on `AudioFormat`, which nothing here rules out.
 - A layout in a setting or in the API is a `ChannelLayout` and a channel is a `SpeakerChannel`,
   never a filter string. Only the playable formats count channels, as `AudioFormat` does.
 - The layout a player gets its stream in is separate from the layout of its speakers.
 - A stream that follows the channel count of the source (step 2, "not in this step") stays
   possible: it is a choice per player on top of the fixed layout.
-- The playable formats can later hold codecs a player decodes itself (DSD, Dolby Digital Plus
-  with Atmos), handed over without decoding. That passthrough is a story of its own (#625), for
-  local files only, so it does not bring Atmos from Tidal.
+- The playable formats also say which codecs a player decodes itself
+  (`PlayableFormat.passthrough`), to be handed over without decoding. That passthrough is a story of
+  its own (#625): local Atmos files first, DSD and the Atmos stream of a service can follow.
 
 ## Verification
 
@@ -632,27 +733,34 @@ encodes, so the question of this section stays open.
   Assistant Voice PE played as a 4.0 and as a 3.1 set, with their line outputs recorded: each played
   where it should with "Off", "All channel stereo" and "Surround upmix", and both were players of
   their own again after the set was taken apart (music-assistant/server#9410).
-- Not checked on real devices: 5.1 and 7.1 music (the recordings used stereo tones), the bass on the
-  subwoofer channel of a set, and any client that takes more than two channels.
-- Still to verify once they are built: step 3 on a real MPD on an HDMI output, by the maintainer
-  on his own equipment, and step 5 with the Local Audio app on a device with a 6-channel output.
+- The lab plays a 5.1 set of three virtual Sendspin players, with a tone per channel that is found at
+  its own speaker and nowhere else (music-assistant/end-to-end-test-lab#92), and checks that a set
+  plays surround music as loud as a stereo speaker does (#95). It also runs the Python command line
+  player on a virtual 5.1 sound card, set to 5.1 in Music Assistant (#96).
+- Step 5 on real speakers: a 5.1 speaker test from a MacBook over HDMI into an AV receiver plays
+  every channel on its own speaker (Sendspin/sendspin-python-cli#378).
+- Sonos: a listening test per channel on a Beam (Gen 2) with two surround speakers (#785).
+- The choice of the copy: unit tests, and the Sendspin checks on two real speakers
+  (music-assistant/server#9557). Not played on a real surround speaker.
+- Not checked on real devices: 5.1 and 7.1 music on a set, the bass on the subwoofer channel of a
+  set, a set with a client that takes more than two channels, 7.1 on any player, and a single
+  Sendspin player over HDMI on Linux or over USB.
+- Still to verify once it is built: step 5 with the C++ player and the Local Audio app on a device
+  with a 6-channel output.
 
 ## Still open
 
-- **The Sendspin clients.** sendspin-cpp stores a multichannel group, and its command line player
-  offers six and eight channels with a channel map (#712). The Local Audio app ships that client
-  and puts the sound card on its surround profile (#716). The Python command line player offers the
-  channel counts of its sound device (#713).
-- **The lab scenario of a set** (#566): a 5.1 set of three virtual Sendspin players, a tone per
-  channel, each found at its own speaker and nowhere else. In review as
-  music-assistant/end-to-end-test-lab#92.
-- **The user docs** (#570): music-assistant/music-assistant.io#1481 goes live with the next beta.
-- **Other providers** (step 3, #565): MPD and DLNA, and RAAT once a device lists more than two
-  channels.
-- **The author of the community provider** of music-assistant/community-catalog#46 is to be told that
-  the server's stream carries 5.1 and 7.1 (#563).
-- **Surround on Sonos** is researched apart from this story.
+The open parts of #494 are #567, #570, #712, #713 and #716.
+
+- **The C++ clients.** The command line player offers 5.1 and 7.1 with a channel map, and
+  sendspin-cpp stores a multichannel group (#712). The Local Audio app ships that player and puts the
+  sound card on its surround profile (#716). All of it is in review; see step 5.
+- **The normal release of the Python command line player** (#713), with the channel order on macOS.
+- **The user docs** (#570): music-assistant/music-assistant.io#1529, on which copy plays, goes live
+  with the next beta.
 - **A client that reports more than one speaker of its own** is left alone (step 5).
 
-Waiting for a user who asks: the LFE channel on a 2.1 or 1.1 set (decision 22), sending stereo as
-stereo to a receiver with an upmixer of its own (step 2), and 7.0 as a layout of a set.
+Waiting for a user who asks: other providers (step 3, #565), the LFE channel on a 2.1 or 1.1 set
+(decision 22), sending stereo as stereo to a receiver with an upmixer of its own (step 2), 7.0 as a
+layout of a set, and the best of two editions of an album on one streaming service (#790). More than
+one subwoofer in a set is a feature of its own after this story (decision 29).
