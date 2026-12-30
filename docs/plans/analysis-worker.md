@@ -1,0 +1,137 @@
+# Analysis worker: run audio analysis on a second machine
+
+Status: decided with the maintainer on 2026-12-30, nothing built yet. Story: [backlog#796](https://github.com/music-assistant/backlog/issues/796). Owner: Marcel van der Veldt. This is the technical companion of the story, written so it can be fed to an agent for implementation.
+
+Code references were checked on server `dev` of 2026-12-30 (`aa68cdc9e8`). Paths are relative to the MA server repository.
+
+In this document the **server** is the main Music Assistant and the **worker** is a second Music Assistant process started in worker mode.
+
+## 1. Problem
+
+Smart Fades and Sonic Analysis run machine-learning models. They need a CPU with AVX2 or NEON and at least 4 GB of memory and 2 cores (6 GB and 4 cores recommended). Loading them costs about 250 MB of memory, and every Smart Fades track adds a peak of 210 to 350 MB for about half a minute. On a host that fails the hardware check they do not load at all. On a small host they compete with playback.
+
+Requested in support discussions [7743](https://github.com/music-assistant/support/discussions/7743) and [5686](https://github.com/music-assistant/support/discussions/5686).
+
+## 2. Solution
+
+The Music Assistant image can start as an analysis worker on a stronger machine in the house. A worker has no library, no players and no normal web interface. It is paired with the server once and then connects to it by itself. The server hands it the audio it analyses anyway and stores the results exactly as if it had computed them itself.
+
+What the user does:
+
+1. Start the image on the other machine with one flag.
+2. Open the worker's page, pick the server from the list it found on the network (or type its address) and send a pair request. The page shows a 6-digit code.
+3. Open the server's settings, check the code and approve the request.
+
+From then on a worker with a free place gets each track. Without one, the server analyses the track itself when it meets the requirements, and otherwise the track is analysed on a later play.
+
+## 3. Rules that shape the design
+
+Decided by the maintainer:
+
+- It works for every audio analysis provider, future ones included, without code per provider.
+- The server falls back to its own analysis when the host meets the requirements.
+- The worker knows nothing about what it analyses: it gets a session and audio, and returns results.
+- Only what the analysis needs leaves the server: mono audio at the analysis sample rate.
+- One way to pair: a pair request from the worker, approved on the server. No tokens to copy.
+- Acceleration added to a provider later (GPU, NPU) works on a worker as is, because a worker runs the same provider code.
+- No cloud service and no sharing of results between users in this work.
+
+## 4. Technical design
+
+### 4.1 Analysis audio
+
+Smart Fades and Sonic Analysis both start by turning the stream into mono at 22,050 Hz (`ANALYSIS_SAMPLE_RATE` in `providers/smart_fades/provider.py` and `providers/sonic_analysis/__init__.py`), each with its own code. That step moves to the core.
+
+- `AudioAnalysisProvider` gets `analysis_sample_rate: int | None = None`. A provider that sets it receives mono 32-bit float PCM at that rate instead of the PCM of the stream, and `_start_analysis` is handed the matching `AudioFormat`. Smart Fades and Sonic Analysis set 22,050 and drop their own downmix and resample.
+- The conversion happens per session at the one place where the controller hands a chunk to a provider (the `provider.process_pcm_chunk` call in `controllers/streams/audio_analysis.py`), off the event loop under the same offload rules the providers use today, with one streaming resampler per session.
+- The hooks a provider implements keep their names and signatures. Providers outside this repository implement them too.
+- Sonic Analysis already uses a streaming resampler, so its results stay the same. Smart Fades resamples per block today, so its values move within rounding. No `analysis_version` bump; the pull request shows a comparison on real tracks (tempo, key, beat positions, curves) before and after.
+- Loudness and AcoustID set nothing and keep the original PCM.
+
+### 4.2 Worker or local
+
+Only a provider with `analysis_sample_rate` set can use a worker. That is the whole rule: Loudness needs the full stereo signal for an exact measurement and is cheap, and AcoustID is mostly lookups at AcoustID and MusicBrainz plus library writes, which only the server can do.
+
+- `AudioAnalysisProvider.start_analysis` keeps its checks (unloading, maximum duration, stored version). Then it asks the worker pool of the analysis controller for a free connection that offers this provider's `domain` at this `analysis_version`. With one, the session is remote. Without one it runs as today when the provider can analyse on this host, and otherwise it is declined.
+- A remote session sends the session header, sends every converted chunk instead of calling `process_pcm_chunk`, and in `finalize` awaits the worker's result in place of `_finalize`. Storing the result, recording a failure and `post_analysis` are the existing code. Cancel, abort and unloading close the connection.
+- A session never moves between a worker and local.
+- A host that fails a provider's hardware check: with at least one paired worker the provider still loads, without local analysis. Sonic Analysis skips its check in `handle_async_init` and marks itself so. Smart Fades cannot import its provider module there, so `setup()` in `providers/smart_fades/__init__.py` returns the shared remote-only provider class of the core; its `analysis_version`, `analysis_sample_rate` and `max_analysis_duration` move to `constants.py` so they are readable without the model libraries. Without a paired worker the hardware error stays as it is today.
+- The base class gets one public way to run a session and return the result without storing it. The worker uses it, so it calls no private hooks.
+
+### 4.3 The link
+
+- The worker opens a WebSocket to a route on the server's existing web port (8095). No user sign-in on that route: the first frames are a Noise handshake, and nothing else is accepted before it completes.
+- Noise comes from `noiseprotocol`, already in the dependency tree through aiosendspin; it becomes a direct pin. Sendspin's own Noise layer is not reused: it is tied to Sendspin's messages and its pairing store.
+- A paired worker connects with `Noise_NNpsk0_25519_ChaChaPoly_SHA256`. The pre-shared key is that worker's own 32-byte key, so the key never crosses the network, both ends prove they hold it, and every frame is encrypted on plain http too. The worker names its id in clear first so the server can pick the key.
+- After the handshake every message is encrypted. A Noise message holds at most 65,535 bytes and one second of analysis audio is 88,200 bytes, so a chunk is split over two messages and joined again on the worker: a provider sees the same chunks as it would locally.
+- One connection carries one session and is used once:
+  1. Worker: hello with the protocol number and, per provider it can run after its own hardware checks, the `analysis_version`.
+  2. Server, when it has a track: start with the provider domain, sample rate, duration and the provider's settings that change the result (today one: `clap_sampling` of Sonic Analysis). No item id, name, provider or address.
+  3. Server: audio, then end.
+  4. Worker: the result (`AudioAnalysisData.to_dict()`) or an error with reason and retry time, then close.
+- Closing the connection cancels a session. The worker keeps as many connections open as it analyses in parallel; a second worker adds more.
+- A worker is used for a provider only when its `analysis_version` equals the server's. Otherwise the settings line of that worker says to update it. An unknown protocol number is refused with a clear message.
+- The server awaits every send and the worker reads the next message after the provider took the chunk, so a slow worker slows its own session only. A stuck one hits the existing `CHUNK_HANG_GUARD_SECONDS` and is dropped.
+- A lost connection records no failure: the track is analysed on a later play or scan run. An error from the worker is recorded like a local `AudioAnalysisError`.
+
+### 4.4 Pairing
+
+- The pair request is a WebSocket with `Noise_NN_25519_ChaChaPoly_SHA256` (no key yet). Both ends derive the same 6-digit code from the handshake hash and show it. The worker sends its name and a new random id.
+- The server keeps pending requests in memory: at most 3, each for 10 minutes. Its settings show each request with the name and code and an Approve and a Reject button.
+- On Approve the server creates a random 32-byte key, stores `{id, name, key, paired_at}` in the core config of the streams controller (the key as a secure value) and sends the key and its own server id over the open connection. The worker stores them with the server address.
+- Removing a worker in the server's settings deletes its key. A worker whose key is refused drops its pairing and shows the pairing page again.
+- This is new stored data under a new key, so there is nothing to migrate.
+
+### 4.5 Worker mode
+
+- `python -m music_assistant --analysis-worker`, also as `MASS_ANALYSIS_WORKER` in the environment (the pattern of `--safe-mode`). In Docker: the same image, that one variable, a data volume (models of about 700 MB and the pairing) and one published port for the page.
+- It has its own short start path in `mass.py`, not flags threaded through `start()`: config, cache, the analysis runtime of the streams controller (executor, limits; no stream server, no database), every analysis provider with `analysis_sample_rate` set, loaded through its normal `setup()` and `handle_async_init()` with default settings and its hardware checks, then the page and the connection loop.
+- The page is one static HTML file served by aiohttp. Unpaired: the servers found by browsing `_mass._tcp.local.` (the server announces that already), an address field, and after a request the code plus where to approve it. Paired: the server's name, whether it is connected and how many tracks it analysed.
+- If the server's address changes, the worker finds it again by its id over mDNS when it can; otherwise the address is corrected on the page.
+- Audio stays in memory. A worker has no library, no players, no API and announces nothing.
+
+### 4.6 Server settings
+
+In the core settings of the streams controller, category `audio_analysis`: a line per pending pair request (name, code, Approve, Reject) and a line per paired worker (name, state, Remove). The state is one of connected, analysing, not connected, or update the worker. To verify in the pull request: that lines and buttons which appear and disappear work in the core settings form with the existing entry types, without a change in the app.
+
+### 4.7 Library scan
+
+The nightly scan runs the same sessions, so it uses a worker without a change. After the measurement of section 6 the scan follows the worker's speed when every provider of a track runs on a worker, and starts when a worker connects (a desktop worker is off at night). How the scan paces itself on the server is separate work.
+
+## 5. What leaves the server
+
+The usage policy says audio flows to the user's speakers and stops there. A worker is the user's own second Music Assistant, and these guards keep it that way:
+
+- Only analysis audio leaves the server: mono, 22,050 Hz. Never the stream a player gets.
+- Only for what plays, and for the user's own files during a scan. The server pushes; a worker cannot ask for anything.
+- No name, artist, id, provider or address of a track.
+- A worker keeps audio in memory only and never writes it.
+- Only a paired worker gets audio, over an encrypted link.
+
+They are written into the usage policy, the README of the streams controller, the user docs and the list of policy guards in `CLAUDE.md`. The feed cannot be slowed to playback speed: the analysis of the next track has to finish in the minute before the mix (`NEXT_ITEM_LEAD_SECONDS`).
+
+## 6. Pull requests
+
+1. **Analysis audio in the core** (4.1). No change for the user.
+2. **Worker link on the server**: the route, Noise, pairing and its settings, the worker pool, worker or local in the base class, the remote-only provider. Tested against a scripted worker.
+3. **Worker mode**: the flag, the start path, the page, discovery, the connection loop, running a session without storing. README of the streams controller.
+4. **Measure on real hardware**, then the scan at the worker's speed (4.7). An N100-class server with a Mac as worker: time to a result against local, memory and CPU of the server, tracks per hour in a scan.
+5. **Docs and policy**: the docs page, one line in the usage policy, the guard line in `CLAUDE.md`.
+
+Estimate: about 1,350 lines of code and 1,050 of tests over pull requests 1 to 3.
+
+## 7. Tests
+
+- Pull request 1: the providers' existing tests and the comparison of 4.1.
+- The link, against an in-process server and a provider that needs no models: a full session, a wrong key, another `analysis_version`, cancel, a lost connection, a stuck worker, a chunk split over two messages.
+- Pairing: the same code on both ends, approve, reject, expiry, the limit of pending requests, a removed worker.
+- Fallback: no worker, a busy worker, a host that fails the hardware check with and without a paired worker.
+- One test in CI boots worker mode against an in-process server, so a change in the startup code cannot break it unnoticed.
+
+## 8. Not built
+
+- A cloud or paid service, and sharing results between users.
+- Loudness and AcoustID on a worker.
+- A pairing token, or a worker that announces itself.
+- Compression for slow links: the link is meant for the home network.
+- Text search of Sonic Similarity on a worker. It would be one more message on the same link (text in, vector out; the index stays on the server) and is a later step.
