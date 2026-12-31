@@ -49,14 +49,14 @@ Smart Fades and Sonic Analysis both start by turning the PCM of the stream into 
 - The conversion happens per session at the one place where the controller hands a chunk to a provider (the `provider.process_pcm_chunk` call in `controllers/streams/audio_analysis.py`), off the event loop.
 - The hooks a provider implements keep their names and signatures. Providers outside this repository implement them too.
 - Loudness and AcoustID do not set it and keep the original PCM.
-- Why not 22,050 Hz for everything: measured on 2026-12-30 on 7 tracks, CLAP on 22,050 Hz audio gives a fingerprint that scores 0.68 to 0.93 against the track's own current one, while different tracks score 0.24 to 0.79 against each other. Whether Sonic Analysis can be made to work well at 22,050 Hz is researched separately.
+- Why not one fixed rate of 22,050 Hz for everything: Smart Fades gives the same results on it, but the similarity model of Sonic Analysis reads up to 44,100 Hz. Measured on 2026-12-31 on a library of FLAC files, finding the same artist on another album drops from 0.30 to 0.20 (mean average precision) on 22,050 Hz audio, and the attribute values would need a new fit. A fixed 44,100 Hz would resample every 48,000 Hz source for no gain.
 
 ### 4.2 Worker or local
 
 Only a provider that takes the analysis audio can use a worker. That is the whole rule: Loudness needs the full stereo signal for an exact measurement and is cheap, and AcoustID is mostly lookups at AcoustID and MusicBrainz plus library writes, which only the server can do.
 
-- `AudioAnalysisProvider.start_analysis` keeps its checks (unloading, maximum duration, stored version). Then it asks the worker pool of the analysis controller for a free connection that offers this provider's `domain` at this `analysis_version`. With one, the session is remote. Without one it runs as today when the provider can analyse on this host, and otherwise it is declined.
-- A remote session sends the session header, sends every converted chunk instead of calling `process_pcm_chunk`, and in `finalize` awaits the worker's result in place of `_finalize`. Storing the result, recording a failure and `post_analysis` are the existing code. Cancel, abort and unloading close the connection.
+- `AudioAnalysisProvider.start_analysis` keeps its checks (unloading, maximum duration, stored version). Then it asks the worker pool of the analysis controller for the connection of this track: the one another provider of the track already holds, or else a free one, when its worker offers this provider's `domain` at this `analysis_version`. With one, the session is remote. Without one it runs as today when the provider can analyse on this host, and otherwise it is declined.
+- The providers of a track that run on a worker share one connection. The audio is converted and sent once, where a local session calls `process_pcm_chunk`, and the worker hands it to each of its providers. In `finalize` a provider awaits its own result from the worker in place of `_finalize`. Storing the result, recording a failure and `post_analysis` are the existing code. A provider that is cancelled, aborted or unloaded leaves the connection, which closes when no provider is left.
 - A session never moves between a worker and local.
 - A host that fails a provider's hardware check: with at least one paired worker the provider still loads, without local analysis. Sonic Analysis skips its check in `handle_async_init` and marks itself so. Smart Fades cannot import its provider module there, so `setup()` in `providers/smart_fades/__init__.py` returns the shared remote-only provider class of the core; its `analysis_version` and `max_analysis_duration` move to `constants.py` so they are readable without the model libraries. Without a paired worker the hardware error stays as it is today.
 - The base class gets one public way to run a session and return the result without storing it. The worker uses it, so it calls no private hooks.
@@ -67,20 +67,21 @@ Only a provider that takes the analysis audio can use a worker. That is the whol
 - Noise comes from `noiseprotocol`, already in the dependency tree through aiosendspin; it becomes a direct pin. Sendspin's own Noise layer is not reused: it is tied to Sendspin's messages and its pairing store.
 - A paired worker connects with `Noise_NNpsk0_25519_ChaChaPoly_SHA256`. The pre-shared key is that worker's own 32-byte key, so the key never crosses the network, both ends prove they hold it, and every frame is encrypted on plain http too. The worker names its id in clear first so the server can pick the key.
 - After the handshake every message is encrypted. A Noise message holds at most 65,535 bytes and one second of analysis audio is up to 192,000 bytes, so a chunk is split over several messages and joined again on the worker: a provider sees the same chunks as it would locally.
-- One connection carries one session and is used once:
+- One connection carries one track, for every provider the worker runs for it, and is used once:
   1. Worker: hello with the protocol number and, per provider it can run after its own hardware checks, the `analysis_version`.
-  2. Server, when it has a track: start with the provider domain, sample rate, duration and the provider's settings that change the result (today one: `clap_sampling` of Sonic Analysis). No item id, name, provider or address.
-  3. Server: audio, then end.
-  4. Worker: the result (`AudioAnalysisData.to_dict()`) or an error with reason and retry time, then close.
-- Closing the connection cancels a session. The worker keeps as many connections open as it analyses in parallel; a second worker adds more.
+  2. Server, when it has a track: start with the sample rate, the duration and, per provider that takes part, its domain and its settings that change the result (today one: `clap_sampling` of Sonic Analysis). No item id, name, music provider or address.
+  3. Server: the audio, once for all providers, then end.
+  4. Worker: per provider the result (`AudioAnalysisData.to_dict()`) or an error with reason and retry time. A provider that has all it needs may answer before the end. Close after the last answer.
+- Closing the connection cancels its track. The worker keeps as many connections open as it analyses tracks in parallel; a second worker adds more.
 - A worker is used for a provider only when its `analysis_version` equals the server's. Otherwise the settings line of that worker says to update it. An unknown protocol number is refused with a clear message.
-- The server awaits every send and the worker reads the next message after the provider took the chunk, so a slow worker slows its own session only. A stuck one hits the existing `CHUNK_HANG_GUARD_SECONDS` and is dropped.
+- The server awaits every send and the worker reads the next message after the provider took the chunk, so a slow worker slows its own track only. A stuck one hits the existing `CHUNK_HANG_GUARD_SECONDS` and is dropped.
 - A lost connection records no failure: the track is analysed on a later play or scan run. An error from the worker is recorded like a local `AudioAnalysisError`.
 
 ### 4.4 Pairing
 
-- The pair request is a WebSocket with `Noise_NN_25519_ChaChaPoly_SHA256` (no key yet). Both ends derive the same 6-digit code from the handshake hash and show it. The worker sends its name and a new random id.
-- The server keeps pending requests in memory: at most 3, each for 10 minutes. Its settings show each request with the name and code and an Approve and a Reject button.
+- The pair request is a WebSocket with `Noise_NN_25519_ChaChaPoly_SHA256` (no key yet). The worker sends its name and a new random id.
+- Both ends show the same 6-digit code, which the user compares. It is derived from the handshake hash and a random value of each end. The worker commits to its value before it sees the server's, so a machine between the two cannot try values until both codes match.
+- The server keeps pending requests in memory: at most 3, each for 10 minutes. A fourth is refused, and so is a request for an id that is paired already. Its settings show each request with the name and code and an Approve and a Reject button.
 - On Approve the server creates a random 32-byte key, stores `{id, name, key, paired_at}` in the core config of the streams controller (the key as a secure value) and sends the key and its own server id over the open connection. The worker stores them with the server address.
 - Removing a worker in the server's settings deletes its key. A worker whose key is refused drops its pairing and shows the pairing page again.
 - This is new stored data under a new key, so there is nothing to migrate.
@@ -126,7 +127,7 @@ Estimate: about 1,350 lines of code and 1,050 of tests over pull requests 1 to 3
 ## 7. Tests
 
 - Pull request 1: the providers' existing tests and the comparison of 4.1.
-- The link, against an in-process server and a provider that needs no models: a full session, a wrong key, another `analysis_version`, cancel, a lost connection, a stuck worker, a chunk split over several messages.
+- The link, against an in-process server and a provider that needs no models: a full session, two providers on one connection with the audio sent once, a wrong key, another `analysis_version`, cancel, a lost connection, a stuck worker, a chunk split over several messages.
 - Pairing: the same code on both ends, approve, reject, expiry, the limit of pending requests, a removed worker.
 - Fallback: no worker, a busy worker, a host that fails the hardware check with and without a paired worker.
 - One test in CI boots worker mode against an in-process server, so a change in the startup code cannot break it unnoticed.
