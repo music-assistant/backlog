@@ -79,8 +79,9 @@ Only a provider that takes the analysis audio can use a worker. That is the whol
 
 ### 4.4 Pairing
 
-- The pair request is a WebSocket with `Noise_NN_25519_ChaChaPoly_SHA256` (no key yet). Both ends derive the same 6-digit code from the handshake hash and show it. The worker sends its name and a new random id.
-- The server keeps pending requests in memory: at most 3, each for 10 minutes. Its settings show each request with the name and code and an Approve and a Reject button.
+- The pair request is a WebSocket with `Noise_NN_25519_ChaChaPoly_SHA256` (no key yet). The worker sends its name and a new random id.
+- Both ends show the same 6-digit code, which the user compares. It is derived from the handshake hash and a random value of each end. The worker commits to its value before it sees the server's, so a machine between the two cannot try values until both codes match.
+- The server keeps pending requests in memory: at most 3, each for 10 minutes. A fourth is refused, and so is a request for an id that is paired already. Its settings show each request with the name and code and an Approve and a Reject button.
 - On Approve the server creates a random 32-byte key, stores `{id, name, key, paired_at}` in the core config of the streams controller (the key as a secure value) and sends the key and its own server id over the open connection. The worker stores them with the server address.
 - Removing a worker in the server's settings deletes its key. A worker whose key is refused drops its pairing and shows the pairing page again.
 - This is new stored data under a new key, so there is nothing to migrate.
