@@ -18,8 +18,8 @@ What a user can play today:
 
 Not built: the C++ Sendspin clients, which are in review (#712, #716). Other providers (step 3,
 #565) are no part of the story. What is still open is listed under
-[Still open](#still-open). The research on Atmos from Tidal (#569) is done: the provider asks for
-stereo, and playing those tracks in 5.1 is a story of its own (#791).
+[Still open](#still-open). The research on Atmos from Tidal (#569) is done, and Tidal's
+Atmos editions play in 5.1 as a story of its own (#791).
 
 This document describes what is built, checked on server `dev` at `a6eb66c80` and frontend `main`
 at `8b29a6b5d` (2026-12-30), with models `1.1.283` and aiosendspin `14.0.2`. The client facts
@@ -101,7 +101,7 @@ layout from the channels of its speakers.
    files itself.
 2. Sources: everything that already reports its channel count. Own files, Plex, Jellyfin, Emby,
    OpenSubsonic, URLs and live sources. Streaming services stay stereo in this story: Tidal has an
-   Atmos version of some tracks, and playing it in 5.1 follows later (#791, see
+   Atmos version of some tracks, and playing it in 5.1 is a story of its own (#791, see
    [the research](#research-atmos-from-tidal-569)).
 3. Groups: each member gets what it can play, the surround player surround and the others the
    downmix. This works in a Sendspin group, where every member gets audio of its own. Any other
@@ -193,7 +193,8 @@ layout from the channels of its speakers.
   item waits for another part of Music Assistant.
 - 5.1 or 7.1 on a device that runs the C++ player needs the change in that player
   (Sendspin/sendspin-cpp-cli#147, #712). The Local Audio app then needs a release of it (#716).
-- After the story: the Atmos tracks of Tidal in 5.1 (#791) build on the choice of the copy (#790).
+- Handing the Atmos stream of Tidal to a player with audio passthrough (#791) builds on the
+  passthrough of local files (#625).
 - Step 3, for whoever picks it up, needs a device per provider that takes more than two channels.
 
 ## What FFmpeg does (measured)
@@ -692,8 +693,8 @@ TrueHD is covered by a unit test only.
 
 ## Research: Atmos from Tidal (#569)
 
-Done. The outcome: the provider keeps asking for stereo, and playing the Atmos tracks in 5.1 is a
-story of its own (#791).
+Done. The outcome: Tidal's Atmos editions play in 5.1 as a story of its own (#791), with a
+**Dolby Atmos** switch in the Tidal settings that is off by default.
 
 - Tidal delivers Atmos as Dolby Digital Plus with object data (`EAC3_JOC`): a lossy 5.1 mix plus
   data from which an Atmos decoder rebuilds the objects. FFmpeg decodes the 5.1 mix only, so
@@ -701,11 +702,17 @@ story of its own (#791).
 - Checked on 2026-12-29 with Music Assistant's own client: one track answers stereo (FLAC) or Atmos
   (E-AC-3) by one parameter of the playback request, the Atmos stream comes without protection, and
   FFmpeg decodes its 5.1 mix without errors.
-- So the provider has to know what the player plays before it asks. Until #791 is built it asks for
-  stereo (`_fetch_playback_info` in `providers/tidal/streaming.py` sends `immersiveaudio: false`).
+- An Atmos edition is an album or track with an id of its own at Tidal. With the switch on, the
+  provider lists it as a version of its own and asks for its Atmos stream
+  (`_fetch_playback_info` in `providers/tidal/streaming.py`); the server plays the 5.1 mix and
+  mixes it down for a stereo player. With the switch off it asks for stereo, and Tidal then answers
+  with the stereo version of the edition.
+- Tidal has no gain value for the Atmos mix, so its volume is levelled with the server's own
+  measurement. An album that is not measured yet is never turned up beyond the level it is
+  mastered at.
 - Handing the stream over undecoded to a device that decodes Atmos is allowed through the server
   only, paced at playback speed and never as Tidal's own address (decision 31). The passthrough that
-  is built (#625) takes local files only.
+  is built (#625) takes local files only; Tidal's stream is the open task of #791.
 - What Tidal gives a client is never found out by trying other clients or device identities.
 
 ## Kept open
