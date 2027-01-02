@@ -193,8 +193,8 @@ layout from the channels of its speakers.
   item waits for another part of Music Assistant.
 - 5.1 or 7.1 on a device that runs the C++ player needs the change in that player
   (Sendspin/sendspin-cpp-cli#147, #712). The Local Audio app then needs a release of it (#716).
-- Handing the Atmos stream of Tidal to a player with audio passthrough (#791) builds on the
-  passthrough of local files (#625).
+- Handing the Atmos stream of Tidal to a player with audio passthrough is not planned yet. It
+  builds on the passthrough of local files (#625).
 - Step 3, for whoever picks it up, needs a device per provider that takes more than two channels.
 
 ## What FFmpeg does (measured)
@@ -671,7 +671,7 @@ Arc SL, Arc Ultra and Beam Ultra are not tested: they are the models Sonos names
 for, and a user played that format on an Arc Ultra (music-assistant/server#8306).
 
 These soundbars also decode Atmos. Passing a local Atmos file on undecoded is a story of its own
-(#625), and its first part is built (music-assistant/server#9544, #9545 and #9549). The author of the
+(#625), and it is built (music-assistant/server#9544, #9545, #9549 and #9582). The author of the
 earlier draft music-assistant/server#8306 calls that draft superseded.
 
 ## Dolby Atmos files are recognised and shown
@@ -712,7 +712,7 @@ Done. The outcome: Tidal's Atmos editions play in 5.1 as a story of its own (#79
   mastered at.
 - Handing the stream over undecoded to a device that decodes Atmos is allowed through the server
   only, paced at playback speed and never as Tidal's own address (decision 31). The passthrough that
-  is built (#625) takes local files only; Tidal's stream is the open task of #791.
+  is built (#625) takes local files only; Tidal's stream is a later step that is not planned yet.
 - What Tidal gives a client is never found out by trying other clients or device identities.
 
 ## Kept open
@@ -727,7 +727,7 @@ Done. The outcome: Tidal's Atmos editions play in 5.1 as a story of its own (#79
   possible: it is a choice per player on top of the fixed layout.
 - The playable formats also say which codecs a player decodes itself
   (`PlayableFormat.passthrough`), to be handed over without decoding. That passthrough is a story of
-  its own (#625): local Atmos files first, DSD and the Atmos stream of a service can follow.
+  its own (#625), built for local Atmos files. The Atmos stream of a service can follow.
 
 ## Verification
 
