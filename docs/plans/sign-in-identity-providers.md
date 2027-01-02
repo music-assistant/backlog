@@ -20,11 +20,12 @@ web app (with a rebuilt login page), the remote portal, the mobile app, the desk
 python client. Accounts gain an email address, linked identities keyed by issuer and subject, and
 an admin policy that can switch password sign-in off once an admin has a linked identity.
 
-The first follow-ups after the MVP are fully specified here: passkeys in MA's own sign-in, and
-Sign in with Apple and Google through a small sign-in relay run by the Open Home Foundation (OHF).
-Sign in on another device, which the Apple TV app uses, is described as built in section 10.
-Later items (session re-validation at the IdP, invite links, the future identity provider on the
-home operating system) are specified but not built.
+Passkeys in MA's own sign-in and sign in on another device, which the Apple TV app uses, followed
+right after the MVP and are described as built in sections 9 and 10. Sign in with Apple and Google
+through a small sign-in relay run by the Open Home Foundation (OHF) is fully specified here and is
+a card of its own on the board (music-assistant/backlog#197). Session re-validation at the IdP,
+invite links and the future identity provider on the home operating system are specified but not
+built.
 
 The builtin password sign-in, join codes and guest access, and the Home Assistant ingress header
 trust stay in the webserver core.
@@ -887,6 +888,15 @@ The page has no app bundle, a strict CSP in a meta tag (GitHub Pages sets no hea
 
 The page never redirects to a URL taken from the query.
 
+**The passkey page.** A second static page, `public/auth/passkey/index.html`, is served at
+`https://app.music-assistant.io/auth/passkey/` for the mobile app over Remote Access (section 9).
+It has no app bundle either, the same kind of CSP and no referrer. It reads `state`, `challenge`
+and `remote_id` from the fragment, works out the challenge to sign from the last two, and asks the
+browser for a passkey of `app.music-assistant.io` as soon as it loads. It then opens
+`musicassistant://auth/callback` with the `state`, the `remote_id` and the answer of the browser as
+`code`. "Use a passkey" asks again after a closed prompt and "Open the app" repeats the return.
+The page connects to no server: the app hands the answer to its server.
+
 ### 7. Mobile app, desktop app, Apple TV and python client
 
 **Mobile (`music-assistant/mobile-app`, KMP).** Today the app does system-browser OAuth with
@@ -910,6 +920,11 @@ The page never redirects to a URL taken from the query.
   `password_enabled` is false; no auto-launch in v1.
 - On the remote connection the IdP returns to the portal callback page, which forwards `n.` states
   to `musicassistant://auth/callback`.
+- A passkey over Remote Access goes through the passkey page of the remote app (sections 6 and 9),
+  on a server with the schema version that adds it. The app opens no other address for it and
+  completes the sign-in only when the return names the Remote ID of its connection. On iOS that
+  page opens in a private browser session, so iOS asks no consent first; the other methods keep
+  the shared session.
 - Separate item: iOS tokens move from `NSUserDefaults` (`iosMain/.../provideSettings.ios.kt:7-15`)
   to the Keychain.
 
@@ -942,7 +957,7 @@ device (section 10), and keeps the username and password form as the second opti
 `Auth.create_user` (`auth.py:68`) and `get_user_providers` (`auth.py:104`); `login()` keeps
 `POST /auth/login` (`auth_helpers.py:24`). Models bump. The Home Assistant integration needs nothing.
 
-### 8. OHF sign-in relay and the `apple` and `google` auth providers (first follow-up)
+### 8. OHF sign-in relay and the `apple` and `google` auth providers (follow-up, backlog#197)
 
 The relay is a small OHF-hosted service (Cloudflare Worker with KV or equivalent, a new repo, for
 example `music-assistant/signin-relay` at `https://signin.music-assistant.io`). Secrets: Apple Team
@@ -1069,8 +1084,16 @@ not list it. A client reaches it in one of three ways:
    of the server on the External URL takes the place of the identity provider: it asks for the
    passkey and returns with a one-time code, under the same return-address rules and consent
    question. Clients that already show a button for every redirect method need no change.
-3. *The mobile app over Remote Access*, where no page of the server can be opened: native passkeys
-   for `app.music-assistant.io`. That needs `webcredentials:app.music-assistant.io` in the iOS
+3. *The mobile app over Remote Access*, where no page of the server can be opened: a page of the
+   remote app, `https://app.music-assistant.io/auth/passkey/`, takes the place of the identity
+   provider. The app starts the method as a redirect sign-in with `redirect_target: "app"` and the
+   return URL `musicassistant://auth/callback`; any other return URL and purpose `link` are
+   refused. The server starts the challenge together with the pending sign-in and returns the
+   address of the page with the state, the challenge and the Remote ID in the fragment. The page
+   asks for the passkey and returns to the app with the answer of the browser as `code`. The app
+   calls `auth/exchange`, where the server checks the verifier of the app and then the answer,
+   against the challenge of that pending sign-in. Passkeys inside the app itself, without the
+   browser, are not planned: they need `webcredentials:app.music-assistant.io` in the iOS
    entitlements, the `apple-app-site-association` and `assetlinks.json` files on the remote app's
    address, native code on both platforms, and the server accepting the origin Android sends for
    the app.
@@ -1125,7 +1148,10 @@ app turns the session into a long-lived token of its own, as it does after a pas
 
 **Later.** Approving in the mobile app itself, and the same sign-in for other apps.
 
-### 11. Later sub-issues (specified, not built)
+### 11. Specified, not built
+
+Session re-validation and invite links are not planned (music-assistant/backlog#198 and
+music-assistant/backlog#200 are closed). They come back when someone asks for them.
 
 **IdP session re-validation (15).** Per-provider option `revalidate_sessions`; requests
 `offline_access`; the refresh token is Fernet-encrypted into `user_identities.refresh_token`;
@@ -1144,8 +1170,8 @@ third-party apps such as Immich. Nothing in this epic blocks it.
 
 ## Phasing
 
-MVP: sub-issues 1 to 12, plus phase 1b. First follow-ups right after the MVP: 13, 14 and 16.
-Later: 15 and 17.
+MVP: sub-issues 1 to 12, plus phase 1b. Built right after the MVP: 13 and 16. Step 14 is a card of
+its own on the board (music-assistant/backlog#197). Not planned: 15 and 17.
 
 1. Models: `ProviderType.AUTH`, the auth dataclasses, `User.email`, `has_password`,
    `login_methods`, `AuthProviderType` additions with `_missing_` to UNKNOWN,
@@ -1185,7 +1211,8 @@ hand-back. Closes music-assistant/support#6601.
     `email_verified` behaviour and the redirect URIs), the remote app, the policy and the escape
     hatch.
 13. Passkeys: server ceremonies and credential table, the sign-in page on the External URL,
-    frontend sign-in button and profile card, native passkeys in the mobile app, docs.
+    frontend sign-in button and profile card, the passkey page of the remote app for the mobile
+    app over Remote Access, docs.
 14. OHF sign-in relay (infra, new repo, secrets, Google brand verification) and the `apple` and
     `google` auth providers in the server, docs.
 15. IdP session re-validation.
